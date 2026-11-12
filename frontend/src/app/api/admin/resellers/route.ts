@@ -73,6 +73,16 @@ export async function POST(request: NextRequest) {
         reseller_expires_at: sanitizedTargetRole === 'normal' ? null : new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
         updated_at: new Date().toISOString(),
       };
+    } else if (action === 'ban') {
+      updatePayload = {
+        banned_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+    } else if (action === 'unban') {
+      updatePayload = {
+        banned_at: null,
+        updated_at: new Date().toISOString(),
+      };
     }
 
     const { data: updatedProfile, error } = await adminSupabase

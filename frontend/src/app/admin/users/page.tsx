@@ -39,6 +39,7 @@ export default function AdminUsersPage() {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('USER');
   const [saving, setSaving] = useState(false);
+  const [banningUserId, setBanningUserId] = useState<string | null>(null);
 
   const supabase = createClient();
 
@@ -51,7 +52,7 @@ export default function AdminUsersPage() {
           name: u.name || 'User Account',
           email: u.email || 'user@demo.com',
           role: (u.role || 'USER').toUpperCase(),
-          status: u.is_banned ? 'BANNED' : 'ACTIVE',
+          status: (u.banned_at || u.is_banned) ? 'BANNED' : 'ACTIVE',
           joined: new Date(u.created_at || Date.now()).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
           wallet_balance: parseFloat(u.wallet_balance || 0),
         }))
@@ -127,17 +128,51 @@ export default function AdminUsersPage() {
   };
 
   const handleToggleBan = async (userItem: UserItem) => {
-    const newStatus = userItem.status === 'ACTIVE' ? 'BANNED' : 'ACTIVE';
-    const isBanned = newStatus === 'BANNED';
+    const isCurrentlyBanned = userItem.status === 'BANNED';
+    const action = isCurrentlyBanned ? 'unban' : 'ban';
+    const confirmPrompt = isCurrentlyBanned
+      ? `Are you sure you want to UNBAN ${userItem.name || userItem.email}?`
+      : `Are you sure you want to BAN ${userItem.name || userItem.email}? This will prevent them from logging into the platform.`;
 
-    await supabase
-      .from('profiles')
-      .update({
-        is_banned: isBanned,
-        banned_at: isBanned ? new Date().toISOString() : null,
-      })
-      .eq('id', userItem.id);
-    setUsers(users.map((u) => (u.id === userItem.id ? { ...u, status: newStatus } : u)));
+    if (!window.confirm(confirmPrompt)) return;
+
+    setBanningUserId(userItem.id);
+    const newStatus = isCurrentlyBanned ? 'ACTIVE' : 'BANNED';
+    const bannedAtVal = isCurrentlyBanned ? null : new Date().toISOString();
+
+    try {
+      // 1. Try server-side admin API with Service Role Key
+      const res = await fetch('/api/admin/resellers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userItem.id,
+          action,
+        }),
+      });
+
+      if (!res.ok) {
+        // 2. Direct fallback using Supabase client
+        const { error: directErr } = await supabase
+          .from('profiles')
+          .update({
+            banned_at: bannedAtVal,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', userItem.id);
+
+        if (directErr) throw directErr;
+      }
+
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userItem.id ? { ...u, status: newStatus } : u))
+      );
+    } catch (err: any) {
+      console.error('Failed to toggle ban status:', err);
+      alert(`Error updating ban status: ${err.message || 'Unknown error'}`);
+    } finally {
+      setBanningUserId(null);
+    }
   };
 
   const openEditModal = (u: UserItem) => {
@@ -320,14 +355,21 @@ export default function AdminUsersPage() {
                     </button>
                     <button
                       onClick={() => handleToggleBan(u)}
-                      className={`p-2 rounded-xl border ${
-                        u.status === 'ACTIVE'
-                          ? 'bg-red-500/10 border-red-500/20 text-red-400 hover:bg-red-500/20'
-                          : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20'
+                      disabled={banningUserId === u.id}
+                      className={`p-2 rounded-xl border transition-all ${
+                        banningUserId === u.id
+                          ? 'opacity-50 cursor-wait'
+                          : u.status === 'ACTIVE'
+                          ? 'bg-red-500/10 border-red-500/20 text-red-400 hover:bg-red-500/25 active:scale-95'
+                          : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/25 active:scale-95'
                       }`}
                       title={u.status === 'ACTIVE' ? 'Ban User' : 'Unban User'}
                     >
-                      <Ban className="w-3.5 h-3.5" />
+                      {banningUserId === u.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Ban className="w-3.5 h-3.5" />
+                      )}
                     </button>
                   </td>
                 </tr>
