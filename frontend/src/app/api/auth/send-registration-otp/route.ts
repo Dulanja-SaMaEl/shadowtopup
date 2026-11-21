@@ -2,15 +2,32 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { sendRegistrationOtpEmail } from '@/lib/emailService';
 import { encryptAuthPayload, hashOtpCode } from '@/lib/authToken';
+import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 
 export async function POST(request: NextRequest) {
   try {
+    const clientIp = getClientIp(request.headers);
     const body = await request.json();
     const { name, email, password } = body;
 
     const trimmedName = String(name || '').trim();
     const cleanEmail = String(email || '').trim().toLowerCase();
     const rawPassword = String(password || '');
+
+    // 1. Rate Limiting: Max 3 registration OTP requests per 10 minutes per IP/Email
+    const ipRate = checkRateLimit(`reg_otp_ip_${clientIp}`, 3, 10 * 60 * 1000);
+    const emailRate = checkRateLimit(`reg_otp_email_${cleanEmail}`, 3, 10 * 60 * 1000);
+
+    if (!ipRate.allowed || !emailRate.allowed) {
+      const waitTime = Math.max(ipRate.retryAfterSeconds, emailRate.retryAfterSeconds);
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Too many registration verification attempts. Please wait ${Math.ceil(waitTime / 60)} minute(s) before requesting another code.`,
+        },
+        { status: 429 }
+      );
+    }
 
     if (!trimmedName || trimmedName.length < 2) {
       return NextResponse.json(

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { getAuthenticatedUser } from '@/lib/authGuard';
+import { checkRateLimit, trackFailedAttempt, clearFailedAttempts } from '@/lib/rateLimit';
 
 function getAdminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -19,6 +20,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Authentication required to redeem vouchers.' }, { status: 401 });
     }
 
+    // 2. Rate Limiting: Max 5 redemption attempts per minute per user
+    const rateCheck = checkRateLimit(`redeem_rate_${authUser.id}`, 5, 60 * 1000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, message: `Too many redemption attempts. Please wait ${rateCheck.retryAfterSeconds} second(s).` },
+        { status: 429 }
+      );
+    }
+
+    const attemptKey = `redeem_attempt_${authUser.id}`;
+    const initialCheck = trackFailedAttempt(attemptKey, 5, 15 * 60 * 1000);
+    if (initialCheck.isLocked) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Too many invalid voucher attempts. Voucher redemption is temporarily locked for ${Math.ceil(initialCheck.lockRemainingSeconds / 60)} minute(s).`,
+        },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const { code } = body;
 
@@ -29,7 +51,7 @@ export async function POST(request: NextRequest) {
     const cleanCode = code.trim().toUpperCase();
     const adminSupabase = getAdminClient();
 
-    // 2. Fetch code record from DB
+    // 3. Fetch code record from DB
     const { data: codeRecord, error: codeErr } = await adminSupabase
       .from('redeem_codes')
       .select('*')
@@ -37,12 +59,24 @@ export async function POST(request: NextRequest) {
       .maybeSingle();
 
     if (codeErr || !codeRecord) {
-      return NextResponse.json({ success: false, message: 'Invalid or non-existent redeem code.' }, { status: 404 });
+      const remaining = initialCheck.remainingAttempts;
+      return NextResponse.json(
+        {
+          success: false,
+          message: remaining > 0
+            ? `Invalid or non-existent redeem code. ${remaining} attempt(s) remaining.`
+            : 'Invalid code. Voucher redemption locked for 15 minutes due to repeated failed attempts.',
+        },
+        { status: 404 }
+      );
     }
 
     if (codeRecord.is_redeemed) {
       return NextResponse.json({ success: false, message: 'This redeem code has already been used.' }, { status: 400 });
     }
+
+    // Reset failed attempts on valid code find
+    clearFailedAttempts(attemptKey);
 
     // 3. ATOMIC CONCURRENCY LOCK
     // Attempt atomic update: ONLY updates if is_redeemed is still false

@@ -1,11 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { incrementHLGamingUsage, getHLGamingAccounts } from '@/lib/hlgamingQuotaService';
+import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 
 // In-memory cache for resolved player nicknames (persists across requests during server runtime)
 const playerCache = new Map<string, { nickname: string; level?: string | number; region?: string; timestamp: number }>();
 
 
 export async function GET(request: NextRequest) {
+  // Rate Limiting: Max 30 requests per minute per IP to protect verification quota
+  const clientIp = getClientIp(request.headers);
+  const rateCheck = checkRateLimit(`verify_player_${clientIp}`, 30, 60 * 1000);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      { success: false, message: `Too many verification queries. Please wait ${rateCheck.retryAfterSeconds} second(s).` },
+      { status: 429 }
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const slug = searchParams.get('slug');
   const uid = searchParams.get('uid');

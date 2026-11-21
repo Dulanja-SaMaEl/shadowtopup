@@ -1,12 +1,15 @@
 import type { NextConfig } from "next";
 
+const isDev = process.env.NODE_ENV === 'development';
+const devConnect = isDev ? ' ws://localhost:3456 http://localhost:3456' : '';
+
 const cspHeader = `
   default-src 'self';
   script-src 'self' 'unsafe-eval' 'unsafe-inline' https://www.paypal.com https://www.sandbox.paypal.com;
   style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
-  img-src 'self' blob: data: https: http:;
+  img-src 'self' blob: data: https:;
   font-src 'self' https://fonts.gstatic.com data:;
-  connect-src 'self' https://*.supabase.co wss://*.supabase.co https://ffapi.ucbot.net https://proapis.hlgamingofficial.com https://api.imgbb.com https://api-m.paypal.com https://api-m.sandbox.paypal.com ws://localhost:3456 http://localhost:3456;
+  connect-src 'self' https://*.supabase.co wss://*.supabase.co https://ffapi.ucbot.net https://proapis.hlgamingofficial.com https://api.imgbb.com https://api-m.paypal.com https://api-m.sandbox.paypal.com${devConnect};
   frame-src 'self' https://www.paypal.com https://www.sandbox.paypal.com;
   frame-ancestors 'none';
   form-action 'self';

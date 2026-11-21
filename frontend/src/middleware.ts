@@ -2,14 +2,23 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 
 export async function middleware(request: NextRequest) {
-  // Allow CORS preflight requests
+  // Handle CORS preflight requests with origin validation
   if (request.method === 'OPTIONS') {
+    const origin = request.headers.get('origin') || '';
+    const isAllowedOrigin =
+      origin.includes('shadowstorelk.com') ||
+      origin.includes('shadowtopup') ||
+      origin.includes('localhost') ||
+      origin.includes('127.0.0.1');
+
     return new NextResponse(null, {
       status: 204,
       headers: {
-        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Origin': isAllowedOrigin ? origin : 'https://www.shadowstorelk.com',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-sync-secret',
+        'Access-Control-Max-Age': '86400',
+        'Vary': 'Origin',
       },
     });
   }

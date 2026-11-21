@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { sendWelcomeEmail } from '@/lib/emailService';
 import { decryptAuthPayload, hashOtpCode } from '@/lib/authToken';
+import { trackFailedAttempt, clearFailedAttempts } from '@/lib/rateLimit';
 
 export async function POST(request: NextRequest) {
   try {
@@ -55,17 +56,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Verify OTP using constant-time comparison
+    // 3. Brute-Force Protection: Track failed verification attempts
+    const attemptKey = `reg_otp_attempt_${payload.email.toLowerCase()}`;
+    const initialCheck = trackFailedAttempt(attemptKey, 5, 15 * 60 * 1000);
+    if (initialCheck.isLocked) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Too many failed attempts. This registration session has been locked for ${Math.ceil(initialCheck.lockRemainingSeconds / 60)} minute(s) for security. Please request a new code.`,
+        },
+        { status: 429 }
+      );
+    }
+
+    // 4. Verify OTP using constant-time comparison
     const expectedHash = hashOtpCode(submittedOtp, payload.email, secretKey);
     const expectedBuf = Buffer.from(expectedHash, 'hex');
     const actualBuf = Buffer.from(payload.otpHash, 'hex');
 
     if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      const remaining = initialCheck.remainingAttempts;
       return NextResponse.json(
-        { success: false, message: 'Incorrect 6-digit verification code. Please check your email and try again.' },
+        {
+          success: false,
+          message: remaining > 0
+            ? `Incorrect 6-digit verification code. ${remaining} attempt(s) remaining.`
+            : 'Incorrect code. Maximum attempts exceeded. Verification session locked for 15 minutes.',
+        },
         { status: 400 }
       );
     }
+
+    // Clear failed attempts counter on successful verification
+    clearFailedAttempts(attemptKey);
 
     // 4. Create user in Supabase with verified email
     const adminSupabase = createAdminClient(supabaseUrl, supabaseServiceKey);

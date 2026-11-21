@@ -2,13 +2,30 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { sendPasswordResetOtpEmail } from '@/lib/emailService';
 import { encryptAuthPayload, hashOtpCode } from '@/lib/authToken';
+import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 
 export async function POST(request: NextRequest) {
   try {
+    const clientIp = getClientIp(request.headers);
     const body = await request.json();
     const { email } = body;
 
     const cleanEmail = String(email || '').trim().toLowerCase();
+
+    // 1. Rate Limiting: Max 3 reset requests per 10 minutes per IP/Email
+    const ipRate = checkRateLimit(`pwd_reset_ip_${clientIp}`, 3, 10 * 60 * 1000);
+    const emailRate = checkRateLimit(`pwd_reset_email_${cleanEmail}`, 3, 10 * 60 * 1000);
+
+    if (!ipRate.allowed || !emailRate.allowed) {
+      const waitTime = Math.max(ipRate.retryAfterSeconds, emailRate.retryAfterSeconds);
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Too many password reset attempts. Please wait ${Math.ceil(waitTime / 60)} minute(s) before trying again.`,
+        },
+        { status: 429 }
+      );
+    }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!cleanEmail || !emailRegex.test(cleanEmail)) {
@@ -55,10 +72,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (!targetUserId) {
-      return NextResponse.json(
-        { success: false, message: 'No registered account found with this email address. Please check your spelling or register a new account.' },
-        { status: 404 }
-      );
+      // Security: Mitigate user account enumeration by returning generic response
+      return NextResponse.json({
+        success: true,
+        message: `If an account exists with this email address, a 6-digit verification code has been dispatched. Please check your inbox!`,
+        verificationToken: '',
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
     }
 
     // 2. Generate 6-digit numeric OTP
