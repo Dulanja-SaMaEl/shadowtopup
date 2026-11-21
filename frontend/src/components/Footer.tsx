@@ -72,13 +72,16 @@ export default function Footer() {
         </div>
 
         {/* Third-Party Legal Disclaimer */}
-        <div className="p-4 rounded-xl bg-[#0e0c1f] border border-slate-800 text-slate-400 text-[11px] leading-relaxed">
-          <div className="flex items-center gap-1.5 text-slate-300 font-semibold mb-1">
+        <div className="p-4 rounded-xl bg-[#0e0c1f] border border-slate-800 text-slate-400 text-[11px] leading-relaxed space-y-1.5">
+          <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span>Trademark & Third-Party Notice</span>
+            <span>Trademark & Third-Party Legal Notice</span>
           </div>
           <p>
-            Shadow Store is an independent third-party recharge platform. We are not affiliated with, endorsed by, or officially associated with Garena, Free Fire, or Sea Limited. All trademarks and game logos belong to their respective copyright holders.
+            Shadow Store is an independent third-party gaming recharge platform and reseller service. We are not affiliated with, associated with, authorized by, endorsed by, or in any way officially connected with Garena International, Sea Limited, or any of their subsidiaries or affiliates.
+          </p>
+          <p className="text-[10px] text-slate-500">
+            The names &ldquo;Garena&rdquo;, &ldquo;Free Fire&rdquo;, and related trademarks, logos, and emblems are registered trademarks of Garena International I Private Limited and Sea Limited. All game titles, character assets, and trademarks displayed on this site are used exclusively for nominative identification purposes to describe compatible digital top-up services under applicable fair use doctrines.
           </p>
         </div>
 

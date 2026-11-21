@@ -136,7 +136,7 @@ export default function TransactionReceiptModal({ receipt, onClose }: Props) {
             await navigator.share({
               files: [file],
               title: `Order Receipt #${receipt.orderId}`,
-              text: `Official Transaction Receipt #${receipt.orderId}`,
+              text: `Transaction Receipt #${receipt.orderId}`,
             });
             setDownloading(false);
             return;
@@ -254,7 +254,7 @@ export default function TransactionReceiptModal({ receipt, onClose }: Props) {
                     ISSUED BY RESELLER:
                   </span>
                   <span className="text-xs sm:text-sm font-black text-white uppercase tracking-wide truncate block">
-                    {receipt.storeName || 'OFFICIAL RESELLER STORE'}
+                    {receipt.storeName || 'CERTIFIED RESELLER STORE'}
                   </span>
                 </div>
               </div>
@@ -443,7 +443,7 @@ export default function TransactionReceiptModal({ receipt, onClose }: Props) {
                   </span>
                 </div>
                 <span className="font-bold text-cyan-300 text-xs sm:text-sm uppercase text-left xs:text-right break-words">
-                  {receipt.storeName || 'OFFICIAL RESELLER STORE'}
+                  {receipt.storeName || 'CERTIFIED RESELLER STORE'}
                 </span>
               </div>
             )}
@@ -585,11 +585,16 @@ export default function TransactionReceiptModal({ receipt, onClose }: Props) {
                   <ChevronRight className="w-3 h-3 text-slate-400" />
                 </div>
                 <p className="text-[9px] text-slate-400 leading-tight">
-                  Official certified transaction proof.
+                  Certified digital fulfillment proof.
                 </p>
               </div>
             </div>
           </div>
+
+          {/* Third-Party Protection Notice on Receipt */}
+          <p className="text-[8px] text-slate-500 text-center font-mono pt-2 border-t border-slate-800/40">
+            Shadow Store is an independent third-party gaming recharge service. Not affiliated with, endorsed by, or sponsored by Garena or Sea Limited.
+          </p>
         </div>
 
         {/* Action Buttons Footer (Screen Only - Sticky pinned at bottom) */}

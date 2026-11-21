@@ -146,7 +146,7 @@ export default function AboutPage() {
             </div>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
-            Architected and engineered the Shadow Store platform from the ground up, implementing high-speed Garena API integrations, automated Dialog eZ Cash verification, real-time Player UID verification, and high-performance serverless edge deployment.
+            Architected and engineered the Shadow Store platform from the ground up, implementing high-speed automated shell redemption protocols, automated Dialog eZ Cash verification, real-time Player UID verification, and high-performance serverless edge deployment.
           </p>
         </section>
 

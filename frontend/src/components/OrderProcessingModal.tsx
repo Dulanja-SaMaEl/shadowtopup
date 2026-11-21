@@ -37,7 +37,7 @@ export default function OrderProcessingModal({
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono font-medium text-slate-300">
           <Lock className="w-3.5 h-3.5 text-purple-400" />
           <span>
-            {isDialogPay ? '256-Bit SSL Encrypted • Dialog Axiata IPG' : 'Automated Top-Up System • Official Garena API'}
+            {isDialogPay ? '256-Bit SSL Encrypted • Dialog Axiata IPG' : 'Automated Top-Up System • Direct Shell Fulfillment'}
           </span>
         </div>
 

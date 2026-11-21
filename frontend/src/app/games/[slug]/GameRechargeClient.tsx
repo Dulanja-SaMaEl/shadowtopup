@@ -126,7 +126,7 @@ export default function GameRechargeClient({ slug }: { slug: string }) {
           {slug === 'free-fire' ? (
             <img
               src="/images/free-fire-icon.png"
-              alt="Garena Free Fire Official Game Logo"
+              alt="Free Fire Game Icon"
               width={64}
               height={64}
               loading="lazy"

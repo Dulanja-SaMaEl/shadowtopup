@@ -139,7 +139,7 @@ const homepageFaqs = [
   {
     question: 'Can I generate branded receipts for my own customers?',
     answer:
-      'Yes. When you top up as a reseller, you can enter your custom store name on the receipt. You can download or print official high-resolution transaction receipts to send to your buyers.',
+      'Yes. When you top up as a reseller, you can enter your custom store name on the receipt. You can download or print certified high-resolution transaction receipts to send to your buyers.',
   },
 ];
 

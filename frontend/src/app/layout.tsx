@@ -88,7 +88,7 @@ export const metadata: Metadata = {
         url: '/logo-square.png',
         width: 1024,
         height: 1024,
-        alt: `${SITE_NAME} Official Logo`,
+        alt: `${SITE_NAME} Brand Logo`,
       },
     ],
   },

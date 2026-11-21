@@ -1502,7 +1502,7 @@ export default function UserDashboardPage() {
                 }}
                 className="w-full py-3 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-cyan-500 hover:from-purple-500 hover:to-cyan-400 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-purple-600/30 transition-all"
               >
-                <Download className="w-4 h-4" /> Download Official Invoice / Receipt
+                <Download className="w-4 h-4" /> Download Transaction Receipt
               </button>
 
               <button

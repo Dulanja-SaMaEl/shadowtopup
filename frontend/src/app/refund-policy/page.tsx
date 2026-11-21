@@ -43,7 +43,7 @@ export default function RefundPolicyPage() {
   const webPageSchema = generateWebPageSchema({
     title: 'Refund & Cancellation Policy | Shadow Store Sri Lanka',
     description:
-      'Official Refund and Cancellation Policy for Free Fire diamonds, gaming credits, and digital transactions on Shadow Store.',
+      'Refund and Cancellation Policy for Free Fire diamonds, gaming credits, and digital transactions on Shadow Store.',
     path: '/refund-policy',
   });
 
@@ -128,6 +128,9 @@ export default function RefundPolicyPage() {
               </li>
               <li>
                 <strong className="text-white">In-Game Bans or Violations:</strong> Shadow Store dispatches 100% legitimate diamonds through authorized Garena channels. However, we are not responsible for any in-game penalties, suspensions, or account issues resulting from violations of Garena&apos;s terms of service, third-party software use, or shared credentials.
+              </li>
+              <li>
+                <strong className="text-white">Completed Digital Dispatch:</strong> Once verified diamonds or memberships have been dispatched to the Free Fire servers for the designated Player UID, digital delivery is complete and final. Initiating a bank chargeback or payment gateway dispute after successful fulfillment violates our terms and will be contested with complete cryptographic delivery evidence.
               </li>
             </ul>
           </section>

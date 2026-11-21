@@ -829,7 +829,7 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-mono uppercase text-purple-400 font-semibold flex items-center gap-1.5">
                           <Landmark className="w-3.5 h-3.5" />
-                          <span>Official Deposit Account</span>
+                          <span>Verified Bank Account</span>
                         </span>
                         {activeAcc.branch_name && (
                           <span className="text-[10px] font-mono text-purple-300/80 bg-purple-950/60 px-2 py-0.5 rounded-full border border-purple-800/40">

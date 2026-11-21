@@ -60,43 +60,84 @@ export default function TermsPage() {
             <FileText className="w-4 h-4" /> Legal Documentation
           </div>
           <h1 className="text-3xl font-black text-white uppercase">Terms of Service</h1>
-          <p className="text-xs text-slate-400 font-mono">Last revised: September 2026</p>
+          <p className="text-xs text-slate-400 font-mono">Last revised: November 2026</p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs font-mono flex items-start gap-3">
+        <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono flex items-start gap-3 leading-relaxed">
           <AlertTriangle className="w-5 h-5 shrink-0 text-amber-400 mt-0.5" />
-          <div>
-            <strong className="text-white block mb-1">Independent Third-Party Service Disclaimer:</strong>
-            Shadow Store is an independent third-party recharge and reseller platform. Shadow Store is NOT affiliated with, sponsored by, or endorsed by Garena, Sea Limited, or any of their respective titles. All game titles, logos, and trademarks belong to their respective copyright holders.
+          <div className="space-y-1.5">
+            <strong className="text-white block text-sm">IMPORTANT LEGAL DISCLAIMER & NON-AFFILIATION NOTICE:</strong>
+            <p>
+              Shadow Store (<span className="text-white">shadowstorelk.com</span>) is an independent third-party recharge platform and digital reseller. Shadow Store is <strong className="text-white">NOT affiliated with, associated with, authorized by, sponsored by, or endorsed by Garena International, Sea Limited, Krafton, Moonton, or any of their affiliates or subsidiaries</strong>.
+            </p>
+            <p className="text-[11px] text-amber-200/90">
+              All registered trademarks, game titles, character names, and logos (including &ldquo;Free Fire&rdquo; and &ldquo;Garena&rdquo;) are the exclusive intellectual property of their respective trademark owners. Their reference on this website constitutes nominative fair use solely to identify the destination software for digital redemptions.
+            </p>
           </div>
         </div>
 
-        <div className="space-y-6 text-sm leading-relaxed">
-          <section className="space-y-2">
+        <div className="space-y-8 text-sm leading-relaxed">
+          <section className="space-y-2.5">
             <h2 className="text-lg font-bold text-white">1. Service Scope & Digital Fulfillment</h2>
             <p>
-              Shadow Store facilitates top-ups for digital gaming credits and memberships via automated systems and official channel redemptions. By submitting an order, you warrant that you are the authorized holder of the target Player UID or have explicit permission to purchase top-ups on behalf of the account owner.
+              Shadow Store facilitates automated top-ups for digital gaming credits, diamond packages, passes, and memberships via legitimate prepaid distributor redemption channels (such as Garena Shells). By submitting an order or depositing funds, you warrant that you are the rightful account holder of the target Player UID or possess explicit authorization from the owner to purchase top-ups on their behalf.
             </p>
           </section>
 
-          <section className="space-y-2">
-            <h2 className="text-lg font-bold text-white">2. Player UID Accuracy & Verification</h2>
+          <section className="space-y-2.5">
+            <h2 className="text-lg font-bold text-white">2. Player UID Verification & Credential Privacy</h2>
             <p>
-              Our system provides real-time Player UID nickname verification before payment dispatch. It is the customer&apos;s sole responsibility to ensure that the target Player ID is correct. Once a digital top-up has been successfully dispatched to a player account, digital credits cannot be reversed or retrieved.
+              Shadow Store operates strictly on a <strong className="text-white">&ldquo;No Password Required&rdquo;</strong> basis. We will never ask for your game account password, social login credentials, or verification codes. Deliveries are processed exclusively using numeric Player UIDs.
+            </p>
+            <p className="text-xs text-slate-400">
+              Our system provides real-time in-game nickname verification before payment dispatch. It is the customer&apos;s sole responsibility to confirm that the displayed in-game nickname matches the intended recipient. Once digital credits are successfully dispatched to the submitted Player UID, the delivery is final, irreversible, and permanent.
             </p>
           </section>
 
-          <section className="space-y-2">
-            <h2 className="text-lg font-bold text-white">3. Shadow Wallet & Payments</h2>
+          <section className="space-y-2.5">
+            <h2 className="text-lg font-bold text-white">3. Irrevocability of Digital Delivery & Anti-Chargeback Policy</h2>
             <p>
-              Credits added to your Shadow Wallet balance can be used to instantly fulfill gaming packages. All transactions are logged with cryptographic identifiers. In the event an automated top-up cannot be fulfilled due to third-party maintenance, the full purchase value will be automatically refunded to your Shadow Wallet balance.
+              Under Sri Lankan consumer laws and international digital commerce standards, intangible digital goods fulfilled in real-time cannot be returned or revoked. Any customer who initiates a payment dispute, bank chargeback, or false fraud report after receiving confirmed diamond delivery acknowledges that:
+            </p>
+            <ul className="list-disc list-inside space-y-1 text-xs text-slate-300 pl-2">
+              <li>Shadow Store retains cryptographic transaction logs, IP logs, Player UID delivery receipts, and gateway confirmations.</li>
+              <li>Filing a fraudulent dispute constitutes financial fraud and will result in immediate permanent blacklisting across our platform and network.</li>
+              <li>All transaction evidence will be submitted to the payment gateway, issuing bank, and relevant legal authorities.</li>
+            </ul>
+          </section>
+
+          <section className="space-y-2.5">
+            <h2 className="text-lg font-bold text-white">4. Shadow Wallet & Automated Failsafe Refunds</h2>
+            <p>
+              Credits added to your Shadow Wallet balance can be used to instantly fulfill gaming packages at retail or reseller rates. In the rare event that an automated top-up cannot be fulfilled due to provider maintenance or out-of-stock items, 100% of the purchase amount is automatically and instantaneously refunded back to your Shadow Wallet balance.
             </p>
           </section>
 
-          <section className="space-y-2">
-            <h2 className="text-lg font-bold text-white">4. Reseller Partner Program</h2>
+          <section className="space-y-2.5">
+            <h2 className="text-lg font-bold text-white">5. Reseller Partner Code of Conduct</h2>
             <p>
-              Standard and Elite reseller partner accounts must adhere to ethical resale guidelines. Reseller discounts are governed by wholesale margins set within the platform. Misuse of the platform or fraudulent payment attempts will result in immediate account termination.
+              Registered Standard, Elite, and Diamond resellers act as independent commercial vendors. Resellers are strictly prohibited from misrepresenting themselves as official employees, agents, or representatives of Shadow Store or game publishers. Resellers are solely responsible for managing their end-customer communications.
+            </p>
+          </section>
+
+          <section className="space-y-2.5">
+            <h2 className="text-lg font-bold text-white">6. Prohibition of Malicious Reporting, Defamation & Extortion</h2>
+            <p>
+              Any user, entity, or competitor who submits fabricated reports, extortion threats, defamatory reviews, or malicious third-party abuse tickets against Shadow Store to payment gateways (Dialog Axiata, Genie Business), hosting providers, or game publishers after receiving lawful digital delivery agrees to be held liable for damages, including lost revenue, legal fees, and reputational injury under the laws of Sri Lanka.
+            </p>
+          </section>
+
+          <section className="space-y-2.5">
+            <h2 className="text-lg font-bold text-white">7. Limitation of Liability & Third-Party Platform Terms</h2>
+            <p>
+              While all top-ups are fulfilled through genuine distributor vouchers and shells with zero history of negative diamonds, customers acknowledge that games are operated by third-party publishers (such as Garena). Shadow Store is not liable for actions taken by game publishers regarding in-game account suspensions, game updates, server rollbacks, or changes to third-party publisher policies.
+            </p>
+          </section>
+
+          <section className="space-y-2.5">
+            <h2 className="text-lg font-bold text-white">8. Governing Law & Jurisdiction</h2>
+            <p>
+              These Terms of Service are governed by and construed in accordance with the laws of the Democratic Socialist Republic of Sri Lanka. Any legal disputes arising out of or in connection with the platform shall be submitted to the exclusive jurisdiction of the competent courts of Sri Lanka.
             </p>
           </section>
         </div>

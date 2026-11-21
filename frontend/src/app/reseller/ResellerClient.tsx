@@ -62,7 +62,7 @@ export default function ResellerClient({ faqs }: ResellerClientProps) {
         </div>
 
         <h1 className="relative z-10 text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight">
-          Official Gaming Top-Up Reseller Platform for <span className="text-transparent bg-clip-text bg-gradient-to-r from-purple-400 via-cyan-300 to-purple-400">Sri Lanka</span>
+          Premier Gaming Top-Up Reseller Platform for <span className="text-transparent bg-clip-text bg-gradient-to-r from-purple-400 via-cyan-300 to-purple-400">Sri Lanka</span>
         </h1>
 
         <p className="relative z-10 max-w-2xl mx-auto text-slate-300 text-sm sm:text-base leading-relaxed">
@@ -251,9 +251,9 @@ export default function ResellerClient({ faqs }: ResellerClientProps) {
           <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
             <ShieldCheck className="w-5 h-5" />
           </div>
-          <h3 className="text-base font-semibold text-white">Official & Safe</h3>
+          <h3 className="text-base font-semibold text-white">Safe & Direct</h3>
           <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-            Fulfilled exclusively through official Garena channels. Zero risk of account penalties or clawbacks.
+            Fulfilled exclusively through direct Garena Shell redemption pathways. Zero risk of account penalties or clawbacks.
           </p>
         </div>
       </section>
