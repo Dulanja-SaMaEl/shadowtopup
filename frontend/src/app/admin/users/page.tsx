@@ -44,6 +44,19 @@ export default function AdminUsersPage() {
   const supabase = createClient();
 
   const loadUsers = async () => {
+    try {
+      const res = await fetch('/api/admin/users');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.users)) {
+          setUsers(json.users);
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn('Fallback to direct user profile fetch:', e);
+    }
+
     const { data } = await supabase.from('profiles').select('*');
     if (data && data.length > 0) {
       setUsers(

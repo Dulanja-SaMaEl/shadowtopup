@@ -28,7 +28,11 @@ export async function GET(request: NextRequest) {
     }
 
     if (accounts && accounts.length > 0) {
-      return NextResponse.json({ success: true, accounts });
+      const sanitizedAccounts = accounts.map((acc: any) => ({
+        ...acc,
+        password: acc.password ? '••••••••' : '',
+      }));
+      return NextResponse.json({ success: true, accounts: sanitizedAccounts });
     }
 
     return NextResponse.json({ success: true, accounts: [] });

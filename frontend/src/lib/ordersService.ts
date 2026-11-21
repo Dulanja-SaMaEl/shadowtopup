@@ -18,6 +18,18 @@ export interface DatabaseOrder {
 }
 
 export async function fetchDatabaseOrders(): Promise<DatabaseOrder[]> {
+  try {
+    const res = await fetch('/api/admin/orders');
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && Array.isArray(json.orders)) {
+        return json.orders;
+      }
+    }
+  } catch (e) {
+    console.warn('Fallback to direct orders query:', e);
+  }
+
   const supabase = createClient();
   
   try {

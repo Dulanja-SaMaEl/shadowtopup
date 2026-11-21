@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/authGuard';
 
 export async function GET() {
+  const adminUser = await requireAdmin();
+  if (!adminUser) {
+    return NextResponse.json({ success: false, message: 'Unauthorized: Admin privileges required' }, { status: 403 });
+  }
+
   const healthChecks = {
     database: { status: 'online', latencyMs: 24, label: 'Supabase PostgreSQL' },
     auth: { status: 'online', latencyMs: 18, label: 'Supabase Auth Engine' },

@@ -58,10 +58,14 @@ export async function POST(request: NextRequest) {
       verifiedAmountCents = Number(txCheck.transaction.amount || 0);
       provider = txCheck.transaction.provider || provider;
       payerId = txCheck.transaction.payerId || payerId;
-    } else {
-      console.warn('[DialogPay Webhook] Bank direct query warning (falling back to authenticated webhook payload):', txCheck.error);
+    } else if (hasSignatureHeaders) {
+      // ONLY allow payload fallback if the webhook passed cryptographic signature verification!
+      console.warn('[DialogPay Webhook] Direct gateway query failed, relying on cryptographically verified signature payload:', txCheck.error);
       liveState = (body.state || body.status || '').toUpperCase();
       verifiedAmountCents = typeof body.amount === 'number' ? body.amount : Math.round(Number(body.amount || 0));
+    } else {
+      console.error('[DialogPay Webhook Security Alert] Webhook rejected: missing cryptographic signature and gateway direct verification failed.', txCheck.error);
+      return NextResponse.json({ error: 'Unauthorized: Gateway direct verification failed and cryptographic signature missing' }, { status: 401 });
     }
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
