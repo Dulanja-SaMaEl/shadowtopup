@@ -86,10 +86,18 @@ export async function POST(request: NextRequest) {
     const userId = orderRow?.user_id;
     const refundAmount = Number(orderRow?.total_amount || orderRow?.price_paid || 0);
     const packageName = orderRow?.package_name || 'Top-up Package';
+    const existingAdminNoteLower = String(orderRow?.admin_note || '').toLowerCase();
+    const isAlreadyRefunded =
+      (orderRow && (orderRow.status || '').toLowerCase() === 'refunded') ||
+      existingAdminNoteLower.includes('auto-refunded to shadow wallet') ||
+      existingAdminNoteLower.includes('admin refunded') ||
+      existingAdminNoteLower.includes('auto-credited to customer shadow wallet') ||
+      existingAdminNoteLower.includes('credited to shadow wallet');
 
     // Handle Wallet Refund Logic
+    let adminRefundNote: string | null = null;
     if (uppercaseStatus === 'REFUNDED') {
-      if (orderRow && (orderRow.status || '').toLowerCase() === 'refunded') {
+      if (isAlreadyRefunded) {
         return NextResponse.json({
           success: false,
           message: 'Order has already been refunded to user wallet.',
@@ -106,34 +114,56 @@ export async function POST(request: NextRequest) {
 
         const currentBal = Number(userProfile?.wallet_balance || 0);
         const newBal = currentBal + refundAmount;
+        const nowIso = new Date().toISOString();
 
         // 1. Credit wallet balance in profiles table
         await adminSupabase
           .from('profiles')
           .update({
             wallet_balance: newBal,
-            updated_at: new Date().toISOString(),
+            updated_at: nowIso,
           })
           .eq('id', userId);
 
-        // 2. Insert audit transaction into wallet_transactions
-        await adminSupabase.from('wallet_transactions').insert([{
+        // 2. Insert audit transaction into wallet_transactions (fallback to ADMIN_ADJUSTMENT if DB check constraint blocks WALLET_REFUND)
+        const txPayload = {
           user_id: userId,
-          type: 'WALLET_REFUND',
           amount: refundAmount,
           balance_after: newBal,
-          description: `Refund for unavailable package: ${packageName} (Order #${matchedId.slice(0, 8)})`,
-          created_at: new Date().toISOString(),
+          description: `Admin refund for order #${matchedId.slice(0, 8).toUpperCase()} (${packageName}) — credited to Shadow Wallet`,
+          created_at: nowIso,
+        };
+        const { error: refundTxErr } = await adminSupabase.from('wallet_transactions').insert([{
+          ...txPayload,
+          type: 'WALLET_REFUND',
         }]);
+        if (refundTxErr) {
+          const { error: fallbackTxErr } = await adminSupabase.from('wallet_transactions').insert([{
+            ...txPayload,
+            type: 'ADMIN_ADJUSTMENT',
+          }]);
+          if (fallbackTxErr) {
+            console.error('[Admin Refund] Failed to insert wallet_transactions audit row:', fallbackTxErr);
+          }
+        }
+
+        adminRefundNote = `Admin refunded LKR ${refundAmount.toFixed(2)} to Shadow Wallet on ${nowIso}`;
       }
     }
 
     // Handle Automated UC Bot Fulfillment upon Approval (COMPLETED)
     let ucBotDispatchSummary: string | null = null;
     const isAlreadyDelivered = Boolean(
-      orderRow?.admin_note?.includes('Delivered via UCBot') ||
+      (orderRow?.admin_note?.includes('Delivered via UCBot') && !orderRow?.admin_note?.includes('balance_used=0')) ||
       orderRow?.admin_note?.includes('Garena Trx:')
     );
+
+    if (uppercaseStatus === 'COMPLETED' && autoFulfill && isAlreadyRefunded) {
+      return NextResponse.json({
+        success: false,
+        message: 'Cannot approve & deliver: this order was already refunded to the customer Shadow Wallet. Ask the customer to place a new order using their refunded balance.',
+      }, { status: 400 });
+    }
 
     if (uppercaseStatus === 'COMPLETED' && autoFulfill && !isAlreadyDelivered) {
       const targetPlayerUid = String(orderRow?.free_fire_player_id || orderRow?.player_uid || body?.playerUid || body?.playerId || '').trim();
@@ -200,6 +230,7 @@ export async function POST(request: NextRequest) {
 
       let allDelivered = true;
       let shellsUsed = 0;
+      let lastPostBalance: number | undefined;
       let lastGarenaTxId = '';
       let lastNickname = '';
       const deliveryNotes: string[] = [];
@@ -216,6 +247,10 @@ export async function POST(request: NextRequest) {
               shellPass,
               shellAutocode
             );
+
+            if (typeof topupRes.postBalance === 'number') {
+              lastPostBalance = topupRes.postBalance;
+            }
 
             if (topupRes.success) {
               const deducted = typeof topupRes.balanceUsed === 'number' ? topupRes.balanceUsed : (it.shellCost || 0);
@@ -237,6 +272,18 @@ export async function POST(request: NextRequest) {
         if (!allDelivered) break;
       }
 
+      // Always sync live Shell Account balance (prefer UC Bot post_balance, even on failure)
+      if ((typeof lastPostBalance === 'number' || shellsUsed > 0) && targetShellAcc?.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
+        const syncIso = new Date().toISOString();
+        await adminSupabase.from('shell_accounts').update({
+          available_balance: typeof lastPostBalance === 'number'
+            ? lastPostBalance
+            : Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsed),
+          last_synced_at: syncIso,
+          updated_at: syncIso,
+        }).eq('id', targetShellAcc.id);
+      }
+
       if (!allDelivered) {
         // Record failure in admin_note so admin can inspect the reason
         await adminSupabase.from('orders').update({
@@ -250,21 +297,13 @@ export async function POST(request: NextRequest) {
         }, { status: 500 });
       }
 
-      // Update Shell Account balance
-      if (shellsUsed > 0 && targetShellAcc?.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
-        await adminSupabase.from('shell_accounts').update({
-          available_balance: Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsed),
-          last_synced_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }).eq('id', targetShellAcc.id);
-      }
-
       ucBotDispatchSummary = `Delivered via UCBot TxID: ${lastGarenaTxId} | Player: ${lastNickname || targetPlayerUid} | ${deliveryNotes.join('; ')}`;
     }
 
     // Update order status and admin note
-    const updatedAdminNote = ucBotDispatchSummary
-      ? (orderRow?.admin_note ? `${orderRow.admin_note} | ${ucBotDispatchSummary}` : ucBotDispatchSummary)
+    const extraNote = ucBotDispatchSummary || adminRefundNote;
+    const updatedAdminNote = extraNote
+      ? (orderRow?.admin_note ? `${orderRow.admin_note} | ${extraNote}` : extraNote)
       : orderRow?.admin_note;
 
     const orderUpdatePayload: any = {
@@ -274,9 +313,29 @@ export async function POST(request: NextRequest) {
     if (uppercaseStatus === 'COMPLETED') {
       orderUpdatePayload.verified_at = new Date().toISOString();
       if (updatedAdminNote) orderUpdatePayload.admin_note = updatedAdminNote;
+    } else if (uppercaseStatus === 'REFUNDED' && updatedAdminNote) {
+      orderUpdatePayload.admin_note = updatedAdminNote;
     }
 
-    await adminSupabase.from('orders').update(orderUpdatePayload).eq('id', matchedId);
+    const { error: orderUpdateErr } = await adminSupabase
+      .from('orders')
+      .update(orderUpdatePayload)
+      .eq('id', matchedId);
+
+    // If live DB check constraint rejects 'refunded', fall back to 'rejected' while preserving refund admin_note
+    // so the order never stays stuck as 'completed' (which would allow accidental double-refunds).
+    if (orderUpdateErr && uppercaseStatus === 'REFUNDED') {
+      const { error: fallbackUpdateErr } = await adminSupabase
+        .from('orders')
+        .update({
+          ...orderUpdatePayload,
+          status: 'rejected',
+        })
+        .eq('id', matchedId);
+      if (fallbackUpdateErr) {
+        console.error('[Admin Refund] Failed to update order status even with fallback:', fallbackUpdateErr);
+      }
+    }
     await adminSupabase.from('purchase_transactions').update({
       status: txStatusVal,
       updated_at: new Date().toISOString(),

@@ -109,6 +109,7 @@ export async function fulfillDialogPayOrder(options: FulfillDialogPayOrderOption
   // 4. Deliver each item via UC Bot
   let allDelivered = true;
   let shellsUsed = 0;
+  let lastPostBalance: number | undefined;
   let lastGarenaTxId = '';
   let lastNickname = order.player_nickname || '';
   const deliveryNotes: string[] = [];
@@ -126,8 +127,12 @@ export async function fulfillDialogPayOrder(options: FulfillDialogPayOrderOption
           shellAutocode
         );
 
+        if (typeof topupRes.postBalance === 'number') {
+          lastPostBalance = topupRes.postBalance;
+        }
+
         if (topupRes.success) {
-          shellsUsed += Number(it.shellCost) || 50;
+          shellsUsed += typeof topupRes.balanceUsed === 'number' ? topupRes.balanceUsed : (Number(it.shellCost) || 50);
           if (topupRes.transactionId) lastGarenaTxId = topupRes.transactionId;
           if (topupRes.playerNickname) lastNickname = topupRes.playerNickname;
           deliveryNotes.push(`[${it.packageName} -> ${it.playerUid}]: Delivered (Trx: ${topupRes.transactionId || 'OK'})`);
@@ -142,11 +147,15 @@ export async function fulfillDialogPayOrder(options: FulfillDialogPayOrderOption
     }
   }
 
-  // 5. Update Shell Account balance
-  if (shellsUsed > 0 && targetShellAcc?.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
+  // 5. Update Shell Account balance (prefer live UC Bot post_balance even on failure so stock stays accurate)
+  if ((typeof lastPostBalance === 'number' || shellsUsed > 0) && targetShellAcc?.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
+    const nowIso = new Date().toISOString();
     await adminSupabase.from('shell_accounts').update({
-      available_balance: Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsed),
-      last_synced_at: new Date().toISOString(),
+      available_balance: typeof lastPostBalance === 'number'
+        ? lastPostBalance
+        : Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsed),
+      last_synced_at: nowIso,
+      updated_at: nowIso,
     }).eq('id', targetShellAcc.id);
   }
 
@@ -212,14 +221,23 @@ export async function fulfillDialogPayOrder(options: FulfillDialogPayOrderOption
 
     await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', order.user_id);
 
-    await adminSupabase.from('wallet_transactions').insert([{
+    const refundTxPayload = {
       user_id: order.user_id,
-      type: 'WALLET_REFUND',
       amount: refundAmount,
       balance_after: newBal,
       description: `Auto-refund for Dialog Pay order #${String(order.id).slice(0, 8).toUpperCase()} (Garena delivery error: ${deliveryNotes.join('; ')}). Funds safely credited to your Shadow Wallet.`,
       created_at: new Date().toISOString(),
+    };
+    const { error: refundTxErr } = await adminSupabase.from('wallet_transactions').insert([{
+      ...refundTxPayload,
+      type: 'WALLET_REFUND',
     }]);
+    if (refundTxErr) {
+      await adminSupabase.from('wallet_transactions').insert([{
+        ...refundTxPayload,
+        type: 'ADMIN_ADJUSTMENT',
+      }]);
+    }
 
     await adminSupabase.from('orders').update({
       status: 'rejected',

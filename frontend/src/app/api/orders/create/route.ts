@@ -105,14 +105,30 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
 
     const usedNote = typeof res?.balanceUsed === 'number' ? ` | balance_used=${res.balanceUsed} (expected ${expectedShells})` : '';
     const bundleNote = isMulti ? `Bundled ${codes.length} packs in 1 UCBot request [${codes.join(',')}]${usedNote}` : '';
-    const reason = typeof res?.message === 'string' ? res.message : JSON.stringify(res?.message ?? 'Topup delivery failed');
+    let reason = typeof res?.message === 'string' ? res.message : JSON.stringify(res?.message ?? 'Topup delivery failed');
 
     let outcome: CartItemOutcome;
+    const reportedBalanceUsed = typeof res?.balanceUsed === 'number' ? res.balanceUsed : undefined;
+
     if (res?.success) {
-      outcome = 'delivered';
+      if (typeof reportedBalanceUsed === 'number' && reportedBalanceUsed <= 0) {
+        // Zero shells consumed -> NOTHING was delivered in-game -> safe 100% auto-refund
+        outcome = 'failed';
+        reason = `No shells deducted (balance_used=0, expected ${expectedShells}) — insufficient Garena Shell stock or package unavailable.`;
+      } else if (isMulti && typeof reportedBalanceUsed === 'number' && reportedBalanceUsed < expectedShells) {
+        // Multi-pack bundle consumed fewer shells than expected (some packs delivered, some skipped/failed)
+        // Hold for admin review instead of falsely marking every pack completed!
+        outcome = 'review';
+        reason = `Partial bundle delivery detected: UC Bot consumed ${reportedBalanceUsed} of ${expectedShells} expected shells. Verify which packs landed in-game before completing or refunding.`;
+      } else {
+        outcome = 'delivered';
+      }
     } else {
       const raw = res?.rawResponse || {};
-      const maybePartlyDelivered = Boolean(raw.trx_id) || (typeof res?.balanceUsed === 'number' && res.balanceUsed > 0);
+      const definitelyNothingSpent = typeof reportedBalanceUsed === 'number' && reportedBalanceUsed <= 0;
+      const maybePartlyDelivered =
+        !definitelyNothingSpent &&
+        (Boolean(raw.trx_id) || (typeof reportedBalanceUsed === 'number' && reportedBalanceUsed > 0));
       outcome = isMulti && maybePartlyDelivered ? 'review' : 'failed';
     }
 
@@ -129,6 +145,55 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
   }
 
   return { results, lastPostBalance };
+}
+
+/**
+ * Inserts a wallet refund audit transaction. Tries 'WALLET_REFUND' first; if the live DB
+ * check constraint blocks it, falls back to 'ADMIN_ADJUSTMENT' so refunds are always visible
+ * in the customer's wallet history.
+ */
+async function insertWalletRefundTx(
+  adminSupabase: any,
+  row: { user_id: string; amount: number; balance_after: number; description: string; created_at?: string }
+) {
+  const payload = {
+    ...row,
+    created_at: row.created_at || new Date().toISOString(),
+  };
+  const first = await adminSupabase.from('wallet_transactions').insert([{ ...payload, type: 'WALLET_REFUND' }]);
+  if (!first.error) return;
+
+  const fallback = await adminSupabase.from('wallet_transactions').insert([{ ...payload, type: 'ADMIN_ADJUSTMENT' }]);
+  if (fallback.error) {
+    console.error('[Order Flow] Failed to record wallet refund transaction:', fallback.error);
+  }
+}
+
+/**
+ * Syncs shell_accounts.available_balance with UC Bot's live post_balance whenever returned
+ * (even when an order fails due to low stock!) so DB inventory stays accurate in real time.
+ */
+async function syncShellAccountBalance(
+  adminSupabase: any,
+  targetShellAcc: any,
+  lastPostBalance: number | undefined,
+  shellsUsedFallback: number
+) {
+  if (!targetShellAcc?.id || String(targetShellAcc.id).startsWith('shell_fallback')) return;
+  if (typeof lastPostBalance !== 'number' && shellsUsedFallback <= 0) return;
+
+  const nowIso = new Date().toISOString();
+  await adminSupabase
+    .from('shell_accounts')
+    .update({
+      available_balance:
+        typeof lastPostBalance === 'number'
+          ? lastPostBalance
+          : Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsedFallback),
+      last_synced_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', targetShellAcc.id);
 }
 
 /**
@@ -295,6 +360,16 @@ export async function POST(request: NextRequest) {
 
       // 1. SHADOW WALLET BATCH CHECKOUT
       if (paymentMethod === 'shadow_wallet') {
+        // Pre-checkout Shell Stock Guard: never charge wallet or fire UCBot if Garena stock is insufficient
+        const availableShells = Number(targetShellAcc?.available_balance ?? 0);
+        if (availableShells < totalShells) {
+          checkAndNotifyLowStock(adminSupabase).catch((e) => console.warn('[StockMonitor] Wallet batch guard error:', e));
+          return NextResponse.json({
+            success: false,
+            message: `Topup temporarily unavailable: Insufficient Garena Shell stock for this cart (${totalShells} Shells required, ${availableShells} available). Your Shadow Wallet was NOT charged. Please try again shortly.`,
+          }, { status: 400 });
+        }
+
         const { data: userProfile, error: profErr } = await adminSupabase
           .from('profiles')
           .select('*')
@@ -440,28 +515,16 @@ export async function POST(request: NextRequest) {
             })
             .eq('id', authUser.id);
 
-          // 'WALLET_REFUND' is an allowed type in wallet_transactions_type_check ('ORDER_REFUND' was being rejected,
-          // which hid refunds from the customer's wallet history)
-          const { error: refundTxErr } = await adminSupabase.from('wallet_transactions').insert([{
+          await insertWalletRefundTx(adminSupabase, {
             user_id: authUser.id,
-            type: 'WALLET_REFUND',
             amount: failedRefundTotal,
             balance_after: refundedBalance,
             description: `Auto-refund for failed item(s): ${failedItems.map((f) => `${f.item.packageName} (${f.reason})`).join(', ')}. Refunded to Shadow Wallet.`,
-            created_at: new Date().toISOString(),
-          }]);
-          if (refundTxErr) console.error('[Order Flow Wallet] Failed to record refund transaction:', refundTxErr);
+          });
         }
 
-        // 2. Update shell balance (prefer UC Bot's live post-balance)
-        if (shellsUsedTotal > 0 && targetShellAcc?.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
-          await adminSupabase.from('shell_accounts').update({
-            available_balance: typeof lastPostBalance === 'number'
-              ? lastPostBalance
-              : Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsedTotal),
-            last_synced_at: new Date().toISOString(),
-          }).eq('id', targetShellAcc.id);
-        }
+        // 2. Sync shell balance (prefer UC Bot's live post-balance, even if delivery failed!)
+        await syncShellAccountBalance(adminSupabase, targetShellAcc, lastPostBalance, shellsUsedTotal);
 
         const reviewTotal = reviewItems.reduce((sum, r) => sum + r.item.unitPrice, 0);
 
@@ -606,6 +669,53 @@ export async function POST(request: NextRequest) {
           }, { status: 400 });
         }
 
+        // Pre-dispatch Shell Stock Guard for verified eZ Cash batch checkout:
+        // If Garena Shell stock is insufficient, safely credit verified funds to Shadow Wallet without firing empty UCBot calls
+        const availableShellsEz = Number(targetShellAcc?.available_balance ?? 0);
+        if (availableShellsEz < totalShells) {
+          const { data: profData } = await adminSupabase
+            .from('profiles')
+            .select('wallet_balance')
+            .eq('id', authUser.id)
+            .single();
+          const curBal = parseFloat(profData?.wallet_balance || 0);
+          const newBal = curBal + paidAmount;
+
+          await adminSupabase.from('profiles').update({
+            wallet_balance: newBal,
+            updated_at: new Date().toISOString(),
+          }).eq('id', authUser.id);
+
+          await insertWalletRefundTx(adminSupabase, {
+            user_id: authUser.id,
+            amount: paidAmount,
+            balance_after: newBal,
+            description: `eZ Cash TxID: ${cleanEzTrxId} credited to Shadow Wallet: Insufficient Garena Shell stock for cart (${totalShells} Shells required, ${availableShellsEz} available).`,
+          });
+
+          try {
+            await adminSupabase.from('ezcash_transactions').insert([{
+              trx_id: cleanEzTrxId,
+              user_id: authUser.id,
+              amount: paidAmount,
+              sender_phone: verifyRes.transaction?.sender || null,
+              provider: verifyRes.transaction?.provider || 'eZ Cash',
+              purpose: 'cart_checkout',
+              status: 'claimed',
+              raw_response: verifyRes.raw || null,
+              created_at: new Date().toISOString(),
+            }]);
+          } catch {}
+
+          checkAndNotifyLowStock(adminSupabase).catch(() => {});
+
+          return NextResponse.json({
+            success: false,
+            refunded_to_wallet: true,
+            message: `eZ Cash verified (LKR ${paidAmount.toLocaleString()}), but Garena Shell stock is currently insufficient (${totalShells} Shells required). Your full payment has been safely credited to your Shadow Wallet balance!`,
+          }, { status: 400 });
+        }
+
         const createdOrders = [];
         let lastTxId = cleanEzTrxId;
         let lastPlayerNickname = '';
@@ -704,26 +814,16 @@ export async function POST(request: NextRequest) {
           const curBal = parseFloat(profData?.wallet_balance || 0);
           const newBal = curBal + failedRefundTotal;
           await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', authUser.id);
-          const { error: refundTxErr } = await adminSupabase.from('wallet_transactions').insert([{
+          await insertWalletRefundTx(adminSupabase, {
             user_id: authUser.id,
-            type: 'WALLET_REFUND',
             amount: failedRefundTotal,
             balance_after: newBal,
             description: `Credit for failed eZ Cash item(s): ${failedItems.map((f) => `${f.item.packageName} (${f.reason})`).join(', ')}. Funds credited to your Shadow Wallet.`,
-            created_at: new Date().toISOString(),
-          }]);
-          if (refundTxErr) console.error('[Order Flow eZ Cash] Failed to record refund transaction:', refundTxErr);
+          });
         }
 
-        // 2. Update shell balance (prefer UC Bot's live post-balance)
-        if (shellsUsedTotal > 0 && targetShellAcc?.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
-          await adminSupabase.from('shell_accounts').update({
-            available_balance: typeof lastPostBalance === 'number'
-              ? lastPostBalance
-              : Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsedTotal),
-            last_synced_at: new Date().toISOString(),
-          }).eq('id', targetShellAcc.id);
-        }
+        // 2. Sync shell balance (prefer UC Bot's live post-balance, even if delivery failed!)
+        await syncShellAccountBalance(adminSupabase, targetShellAcc, lastPostBalance, shellsUsedTotal);
 
         // 3. Audit claimed eZ Cash payment
         try {
@@ -1079,6 +1179,11 @@ export async function POST(request: NextRequest) {
       if (!ucBotRes || !ucBotRes.success) {
         console.error('[Order Flow] Topup delivery failed! Reverting wallet deduction...');
 
+        // Sync live post-balance if UC Bot returned it (e.g. Shell balance is low)
+        if (typeof ucBotRes?.postBalance === 'number') {
+          await syncShellAccountBalance(adminSupabase, targetShellAcc, ucBotRes.postBalance, 0);
+        }
+
         // 1. Rollback wallet deduction immediately
         await adminSupabase
           .from('profiles')
@@ -1098,16 +1203,15 @@ export async function POST(request: NextRequest) {
           created_at: new Date().toISOString(),
         }]);
 
-        // 3. Log failed order
-        await adminSupabase.from('orders').insert([{
+        // 3. Log failed/refunded order (uses fallback 'rejected' if DB check constraint rejects 'refunded')
+        await insertRefundedOrder(adminSupabase, {
           user_id: effectiveUserId,
           total_amount: amountToDeduct,
-          status: 'failed',
-          admin_note: `Topup delivery failed via UC Bot: ${ucBotRes?.message || 'Unknown error'}`,
+          admin_note: `Delivery failed & LKR ${amountToDeduct} auto-refunded to Shadow Wallet: ${ucBotRes?.message || 'Unknown error'}`,
           free_fire_player_id: sanitizedPlayerUid,
           package_name: verifiedPackageName,
           payment_method: 'shadow_wallet',
-        }]);
+        });
 
         return NextResponse.json({
           success: false,
@@ -1248,14 +1352,12 @@ export async function POST(request: NextRequest) {
         const curBal = parseFloat(profData?.wallet_balance || 0);
         const newBal = curBal + paidAmount;
         await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', effectiveUserId);
-        await adminSupabase.from('wallet_transactions').insert([{
+        await insertWalletRefundTx(adminSupabase, {
           user_id: effectiveUserId,
-          type: 'WALLET_REFUND',
           amount: paidAmount,
           balance_after: newBal,
           description: `Credited payment for ${verifiedPackageName}: Insufficient Garena Shell stock at time of order. Funds added to your Shadow Wallet.`,
-          created_at: new Date().toISOString(),
-        }]);
+        });
 
         return NextResponse.json({
           success: false,
@@ -1295,6 +1397,9 @@ export async function POST(request: NextRequest) {
       // If delivery failed -> Safely credit payment to customer's Shadow Wallet
       if (!ucBotRes || !ucBotRes.success) {
         console.error('[Order Flow eZ Cash] Delivery failed! Crediting payment to user wallet...');
+        if (typeof ucBotRes?.postBalance === 'number') {
+          await syncShellAccountBalance(adminSupabase, targetShellAcc, ucBotRes.postBalance, 0);
+        }
         const { data: profData } = await adminSupabase
           .from('profiles')
           .select('wallet_balance')
@@ -1303,14 +1408,12 @@ export async function POST(request: NextRequest) {
         const curBal = parseFloat(profData?.wallet_balance || 0);
         const newBal = curBal + paidAmount;
         await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', effectiveUserId);
-        await adminSupabase.from('wallet_transactions').insert([{
+        await insertWalletRefundTx(adminSupabase, {
           user_id: effectiveUserId,
-          type: 'WALLET_REFUND',
           amount: paidAmount,
           balance_after: newBal,
           description: `Refund for failed eZ Cash order: ${verifiedPackageName} (UID: ${sanitizedPlayerUid}). Reason: ${ucBotRes?.message || 'Delivery error'}. Funds credited to your Shadow Wallet.`,
-          created_at: new Date().toISOString(),
-        }]);
+        });
 
         return NextResponse.json({
           success: false,

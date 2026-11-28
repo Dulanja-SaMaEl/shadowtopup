@@ -221,8 +221,51 @@ export async function executeUCBotTopup(
       data = { error: responseText };
     }
 
+    const parsedBalanceUsed =
+      data?.balance_used !== undefined &&
+      data?.balance_used !== null &&
+      data?.balance_used !== '' &&
+      Number.isFinite(Number(data.balance_used))
+        ? Number(data.balance_used)
+        : undefined;
+
+    const parsedPostBalance =
+      data?.post_balance !== undefined &&
+      data?.post_balance !== null &&
+      data?.post_balance !== '' &&
+      Number.isFinite(Number(data.post_balance))
+        ? Number(data.post_balance)
+        : undefined;
+
     const isSuccess = response.ok && (data.status === 'success' || (!data.error && !data.detail && Boolean(data.trx_id)));
     if (isSuccess) {
+      // CRITICAL GUARD: UC Bot multi-pack requests can return HTTP 200 status="success" with balance_used=0
+      // when Garena shell balance is too low or every requested pack was skipped/unavailable.
+      // Never mark an order delivered when 0 shells were actually consumed.
+      if (typeof parsedBalanceUsed === 'number' && parsedBalanceUsed <= 0) {
+        const zeroMsg =
+          typeof parsedPostBalance === 'number'
+            ? `Top-up not delivered: 0 shells used (live Garena balance: ${parsedPostBalance} shells — insufficient stock or package unavailable/already claimed).`
+            : 'Top-up not delivered: UC Bot reported 0 shells used (insufficient Garena Shell balance or package unavailable/already claimed).';
+        console.error('[UC Bot Topup Engine] Zero-shell false success intercepted:', {
+          packId,
+          cleanUid,
+          parsedBalanceUsed,
+          parsedPostBalance,
+          data,
+        });
+        return {
+          success: false,
+          transactionId: generatedTxId,
+          playerNickname: data.nickname || nickname,
+          items: data.items || packageLabel,
+          balanceUsed: parsedBalanceUsed,
+          postBalance: parsedPostBalance,
+          message: zeroMsg,
+          rawResponse: data,
+        };
+      }
+
       const liveNickname = data.nickname || nickname;
       const liveTxId = data.trx_id || data.orderid || data.txid || generatedTxId;
       console.log('[UC Bot Topup Engine] Topup API Success:', data);
@@ -231,8 +274,8 @@ export async function executeUCBotTopup(
         transactionId: liveTxId,
         playerNickname: liveNickname,
         items: data.items || packageLabel,
-        balanceUsed: data.balance_used,
-        postBalance: data.post_balance,
+        balanceUsed: parsedBalanceUsed,
+        postBalance: parsedPostBalance,
         message: `UC Bot topup executed successfully! ${data.items || packageLabel} delivered to ${liveNickname} (UID: ${cleanUid}).`,
         rawResponse: data,
       };
@@ -244,9 +287,9 @@ export async function executeUCBotTopup(
         transactionId: generatedTxId,
         playerNickname: data.nickname || nickname,
         message: errMsg,
-        // Passed through so bundled cart requests can detect a possible partial delivery
-        balanceUsed: data.balance_used,
-        postBalance: data.post_balance,
+        // Passed through so bundled cart requests can detect a possible partial delivery & sync live balance
+        balanceUsed: parsedBalanceUsed,
+        postBalance: parsedPostBalance,
         rawResponse: data,
       };
     }

@@ -88,9 +88,15 @@ export async function fetchDatabaseOrders(): Promise<DatabaseOrder[]> {
     if (activeRows.length > 0) {
       return activeRows.map((row: any) => {
         const rawStatus = (row.status || 'pending').toLowerCase();
+        const noteLower = String(row.admin_note || '').toLowerCase();
+        const noteIndicatesRefund =
+          noteLower.includes('auto-refunded to shadow wallet') ||
+          noteLower.includes('admin refunded') ||
+          noteLower.includes('auto-credited to customer shadow wallet') ||
+          noteLower.includes('credited to shadow wallet');
         const isCompleted = ['completed', 'success', 'verified'].includes(rawStatus);
-        const isRefunded = ['refunded', 'refund'].includes(rawStatus);
-        const isRejected = ['rejected', 'failed'].includes(rawStatus);
+        const isRefunded = ['refunded', 'refund'].includes(rawStatus) || (rawStatus === 'rejected' && noteIndicatesRefund);
+        const isRejected = !isRefunded && ['rejected', 'failed'].includes(rawStatus);
         const normStatus = isCompleted ? 'COMPLETED' : isRefunded ? 'REFUNDED' : isRejected ? 'REJECTED' : 'PENDING';
 
         const userProf = row.user_id ? profileMap.get(row.user_id) : null;
