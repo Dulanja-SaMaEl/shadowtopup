@@ -17,6 +17,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import ChristmasSaleBannerCard, { computeTimeLeft } from '@/components/ChristmasSaleBannerCard';
+import ChristmasSnowfall from '@/components/ChristmasSnowfall';
 import type { SeasonalPromoConfig, SnowIntensity } from '@/lib/seasonalPromoService';
 
 const DEFAULT_FORM: SeasonalPromoConfig = {
@@ -512,8 +513,9 @@ export default function AdminPromotionsPage() {
         </div>
 
         {/* Live Storefront Preview */}
-        <div className="p-6 rounded-2xl bg-[#100d20] border border-purple-900/40 space-y-5">
-          <div className="flex items-center justify-between">
+        <div className="relative overflow-hidden p-6 rounded-2xl bg-[#100d20] border border-purple-900/40 space-y-5">
+          <ChristmasSnowfall enabled={form.snowfallEnabled} intensity={form.snowIntensity} contained />
+          <div className="relative z-10 flex items-center justify-between">
             <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
               <Eye className="w-4 h-4 text-purple-400" />
               Live Storefront Preview

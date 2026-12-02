@@ -27,17 +27,35 @@ export default function SeasonalStorefrontShell() {
     } catch {}
 
     let active = true;
-    fetch('/api/seasonal-promo', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (active && data?.success && data.promo) {
-          setPromo(data.promo);
-        }
-      })
-      .catch(() => {});
+    let lastFetch = 0;
+
+    const loadPromo = () => {
+      const now = Date.now();
+      if (now - lastFetch < 5000) return;
+      lastFetch = now;
+
+      fetch('/api/seasonal-promo', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (active && data?.success && data.promo) {
+            setPromo(data.promo);
+          }
+        })
+        .catch(() => {});
+    };
+
+    loadPromo();
+
+    const handleFocus = () => {
+      if (!document.hidden) loadPromo();
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
 
     return () => {
       active = false;
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
     };
   }, []);
 
@@ -153,7 +171,7 @@ export default function SeasonalStorefrontShell() {
           onClick={handleToggleSnow}
           title={snowMuted ? 'Turn snowfall animation ON' : 'Turn snowfall animation OFF'}
           aria-label={snowMuted ? 'Enable snowfall animation' : 'Disable snowfall animation'}
-          className={`fixed bottom-4 left-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-full border backdrop-blur-md text-[11px] font-bold shadow-lg transition-all ${
+          className={`fixed bottom-4 left-4 z-[65] inline-flex items-center gap-1.5 px-3 py-2 rounded-full border backdrop-blur-md text-[11px] font-bold shadow-lg transition-all ${
             snowMuted
               ? 'bg-[#110e24]/85 border-slate-700/80 text-slate-400 hover:text-white'
               : 'bg-[#110e24]/85 border-cyan-400/35 text-cyan-300 hover:border-cyan-300/60'
