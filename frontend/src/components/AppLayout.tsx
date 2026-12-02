@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
+import SeasonalStorefrontShell from '@/components/SeasonalStorefrontShell';
 import { CartProvider } from '@/context/CartContext';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -19,6 +20,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <CartProvider>
+      <SeasonalStorefrontShell />
       <Navbar />
       <main className="flex-1">{children}</main>
       <Footer />

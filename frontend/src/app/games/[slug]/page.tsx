@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ChevronRight, Home, ShieldCheck, Zap, HelpCircle, CheckCircle2 } from 'lucide-react';
 import GameRechargeClient from './GameRechargeClient';
+import ChristmasSaleBannerCard from '@/components/ChristmasSaleBannerCard';
 import { createClient } from '@supabase/supabase-js';
 import {
   SITE_NAME,
@@ -238,6 +239,9 @@ export default async function GameDetailPage({ params }: PageProps) {
           <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
           <span className="text-cyan-400 font-bold truncate">{gameData.h1}</span>
         </nav>
+
+        {/* Seasonal / Christmas Sale Compact Banner (fetches live admin toggle state) */}
+        <ChristmasSaleBannerCard variant="compact" />
 
         {/* Client Interactive Recharge Engine (UID Verification, Package Selection, Reviews) */}
         <GameRechargeClient slug={slug} />

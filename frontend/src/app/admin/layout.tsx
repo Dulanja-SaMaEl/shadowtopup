@@ -22,6 +22,7 @@ import {
   X,
   Wallet,
   Landmark,
+  Snowflake,
 } from 'lucide-react';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -126,6 +127,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { label: 'Products', href: '/admin/products', icon: Package },
         { label: 'Resellers', href: '/admin/resellers', icon: Award },
         { label: 'Users', href: '/admin/users', icon: Users },
+        { label: 'Seasonal Promo', href: '/admin/promotions', icon: Snowflake },
       ],
     },
     {

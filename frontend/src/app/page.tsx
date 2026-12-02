@@ -17,8 +17,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import CustomerReviewsSection from '@/components/CustomerReviewsSection';
+import ChristmasSaleBannerCard from '@/components/ChristmasSaleBannerCard';
 import { createClient } from '@supabase/supabase-js';
 import { getRestockAlert } from '@/lib/restockAlertService';
+import { getSeasonalPromo } from '@/lib/seasonalPromoService';
 import { formatCurrency } from '@/lib/pricing';
 import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import { VisaLogo, MastercardLogo, EzCashLogo } from '@/components/PaymentLogos';
@@ -245,10 +247,11 @@ async function getHeroPackages() {
 }
 
 export default async function HomePage() {
-  const [games, restockAlert, heroPackages] = await Promise.all([
+  const [games, restockAlert, heroPackages, seasonalPromo] = await Promise.all([
     getFeaturedGames(),
     getRestockAlert(),
     getHeroPackages(),
+    getSeasonalPromo(),
   ]);
   const faqSchema = generateFAQSchema(homepageFaqs);
 
@@ -290,26 +293,28 @@ export default async function HomePage() {
       />
 
       <div className="space-y-12 pb-16">
-        {/* Visa & Mastercard Live Announcement Banner */}
-        <div className="bg-gradient-to-r from-purple-950 via-[#0e172a] to-cyan-950 border-b border-cyan-500/30 py-2.5 px-4 text-center text-xs text-slate-200 flex flex-wrap items-center justify-center gap-3 shadow-lg">
-          <div className="flex items-center gap-1.5 shrink-0">
-            <VisaLogo className="w-7 h-4.5" />
-            <MastercardLogo className="w-7 h-4.5" />
+        {/* Visa & Mastercard Live Announcement Banner (hidden when seasonal top ribbon is active to prevent mobile crowding) */}
+        {!seasonalPromo?.bannerEnabled && (
+          <div className="bg-gradient-to-r from-purple-950 via-[#0e172a] to-cyan-950 border-b border-cyan-500/30 py-2.5 px-4 text-center text-xs text-slate-200 flex flex-wrap items-center justify-center gap-3 shadow-lg">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <VisaLogo className="w-7 h-4.5" />
+              <MastercardLogo className="w-7 h-4.5" />
+            </div>
+            <span className="font-semibold text-white">
+              <strong className="text-cyan-300">NOW ACCEPTING:</strong> Visa &amp; Mastercard Online Card Payments Live!
+            </span>
+            <span className="hidden sm:inline text-slate-500">•</span>
+            <span className="text-slate-300 text-[11px] font-mono flex items-center gap-1">
+              <Zap className="w-3 h-3 text-emerald-400" /> Instant Automated Delivery
+            </span>
+            <Link
+              href="/games/free-fire"
+              className="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-400/50 underline-offset-2 ml-1"
+            >
+              Pay with Card &rarr;
+            </Link>
           </div>
-          <span className="font-semibold text-white">
-            <strong className="text-cyan-300">NOW ACCEPTING:</strong> Visa &amp; Mastercard Online Card Payments Live!
-          </span>
-          <span className="hidden sm:inline text-slate-500">•</span>
-          <span className="text-slate-300 text-[11px] font-mono flex items-center gap-1">
-            <Zap className="w-3 h-3 text-emerald-400" /> Instant Automated Delivery
-          </span>
-          <Link
-            href="/games/free-fire"
-            className="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 underline decoration-cyan-400/50 underline-offset-2 ml-1"
-          >
-            Pay with Card &rarr;
-          </Link>
-        </div>
+        )}
 
         {/* Notice Banner */}
         <div className="bg-[#110e24] border-b border-slate-800/80 py-2 px-4 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
@@ -318,6 +323,13 @@ export default async function HomePage() {
             Independent top-up service in Sri Lanka. Not affiliated with or endorsed by Garena.
           </span>
         </div>
+
+        {/* Option A: Featured Seasonal / Christmas Sale Banner Card */}
+        {seasonalPromo?.bannerEnabled && seasonalPromo?.showFeaturedCard && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <ChristmasSaleBannerCard initialPromo={seasonalPromo} variant="hero" />
+          </div>
+        )}
 
         {/* 1. Hero Section: Esports Cyber-Dark Gaming Hero */}
         <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">

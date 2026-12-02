@@ -481,12 +481,20 @@ export default function AdminDashboardPage() {
           <p className="text-xs text-slate-400 mt-1">Live database statistics, profit analytics, and real-time stock valuation.</p>
         </div>
 
-        <Link
-          href="/admin/orders"
-          className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold uppercase tracking-wider shadow-lg shadow-purple-600/30 transition-all"
-        >
-          Manage Orders
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            href="/admin/promotions"
+            className="px-4 py-2.5 rounded-xl bg-[#141229] hover:bg-[#1e1a3a] border border-amber-400/35 text-amber-300 text-xs font-bold uppercase tracking-wider transition-all"
+          >
+            Seasonal Promo
+          </Link>
+          <Link
+            href="/admin/orders"
+            className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold uppercase tracking-wider shadow-lg shadow-purple-600/30 transition-all"
+          >
+            Manage Orders
+          </Link>
+        </div>
       </div>
 
       {/* Top 4 Live Stock & Metric Cards (Purple Theme) */}
