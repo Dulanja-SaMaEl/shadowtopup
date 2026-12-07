@@ -62,7 +62,7 @@ export function generateOrganizationSchema() {
     },
     founder: {
       '@type': 'Person',
-      name: 'Dulanja Abeysinghe',
+      name: 'Monolith LK',
       jobTitle: 'Lead Developer & Founder',
       email: 'dulanja150abeysinghe@gmail.com',
     },
@@ -79,6 +79,7 @@ export function generateOrganizationSchema() {
     ],
     sameAs: [
       'https://wa.me/94765604635',
+      'https://whatsapp.com/channel/0029VahZvwK6hENh5mU5Sx22',
     ],
   };
 }

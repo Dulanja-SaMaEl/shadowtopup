@@ -126,11 +126,11 @@ export default function AboutPage() {
                 <Code className="w-4 h-4" /> Platform Engineering & Architecture
               </div>
               <h2 className="text-2xl font-black text-white">Lead Developer</h2>
-              <p className="text-base font-bold text-slate-200">Dulanja Abeysinghe</p>
+              <p className="text-base font-bold text-slate-200">Monolith LK</p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
               <a
-                href="https://wa.me/94765917189?text=Hello%20Dulanja%2C%20contacting%20regarding%20Shadow%20Store"
+                href="https://wa.me/94765917189?text=Hello%20Monolith%20LK%2C%20contacting%20regarding%20Shadow%20Store"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-bold transition-all w-fit shadow-sm"

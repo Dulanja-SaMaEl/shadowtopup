@@ -110,9 +110,9 @@ export default function ContactClient() {
             <span className="text-[10px] text-cyan-400 font-mono font-bold uppercase tracking-wider block">
               Lead Developer
             </span>
-            <span className="text-sm font-bold text-white block mt-0.5">Dulanja Abeysinghe</span>
+            <span className="text-sm font-bold text-white block mt-0.5">Monolith LK</span>
             <a
-              href="https://wa.me/94765917189?text=Hello%20Dulanja%2C%20contacting%20regarding%20Shadow%20Store"
+              href="https://wa.me/94765917189?text=Hello%20Monolith%20LK%2C%20contacting%20regarding%20Shadow%20Store"
               target="_blank"
               rel="noopener noreferrer"
               className="text-xs sm:text-sm text-emerald-400 hover:text-emerald-300 font-bold font-mono transition-colors flex items-center gap-1.5 mt-1"
