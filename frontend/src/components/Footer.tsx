@@ -27,14 +27,14 @@ export default function Footer() {
             </p>
             <div className="pt-1 flex flex-col gap-2">
               <a
-                href="https://wa.me/94765604635?text=Hello%20Admin%20Shadow%2C%20contacting%20regarding%20Shadow%20Store"
+                href="https://wa.me/94765604635?text=Hello%20SHADOW%20STORE%20LK%2C%20contacting%20regarding%20Shadow%20Store"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0e0c1f] hover:bg-emerald-950/40 border border-emerald-500/25 hover:border-emerald-400/50 text-xs transition-all group"
               >
                 <span className="inline-flex items-center gap-2 text-slate-200 font-semibold">
                   <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Admin Shadow</span>
+                  <span>SHADOW STORE LK</span>
                 </span>
                 <span className="text-emerald-400 font-mono text-[11px] font-bold">
                   +94 76 560 4635
@@ -116,15 +116,20 @@ export default function Footer() {
         <div className="pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row justify-between items-center gap-3 text-xs text-slate-500">
           <p>© {new Date().getFullYear()} Shadow Store. All rights reserved.</p>
           <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-4 text-[11px] text-slate-400">
-            <a
-              href="https://wa.me/94765604635?text=Hello%20Admin%20Shadow%2C%20contacting%20regarding%20Shadow%20Store"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-slate-300 hover:text-emerald-400 transition-colors"
-            >
-              <span>Admin Shadow:</span>
-              <span className="text-emerald-400 font-mono font-bold">+94 76 560 4635</span>
-            </a>
+            <span className="flex flex-wrap items-center gap-1.5">
+              <a
+                href="https://wa.me/94765604635?text=Hello%20SHADOW%20STORE%20LK%2C%20contacting%20regarding%20Shadow%20Store"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-cyan-400 hover:text-emerald-400 font-medium transition-colors inline-flex items-center gap-1.5"
+                title="Direct WhatsApp: +94 76 560 4635"
+              >
+                <span>SHADOW STORE LK</span>
+                <span className="text-emerald-400 text-[10px] font-mono font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/30 hover:bg-emerald-500/20">
+                  WhatsApp: +94 76 560 4635
+                </span>
+              </a>
+            </span>
             <span className="hidden sm:inline text-slate-700">•</span>
             <span className="flex flex-wrap items-center gap-1.5">
               Developer:{' '}
