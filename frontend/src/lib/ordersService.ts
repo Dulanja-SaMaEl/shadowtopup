@@ -15,15 +15,52 @@ export interface DatabaseOrder {
   paymentReceipt: string | null;
   date: string;
   timestamp: string;
+  createdAt?: string;
+}
+
+async function fetchAllClientRows(
+  supabase: ReturnType<typeof createClient>,
+  table: string,
+  orderBy?: { column: string; ascending: boolean }
+): Promise<{ data: any[]; error: any }> {
+  const allRows: any[] = [];
+  const pageSize = 1000;
+  let from = 0;
+
+  while (true) {
+    let query = supabase
+      .from(table)
+      .select('*')
+      .range(from, from + pageSize - 1);
+
+    if (orderBy) {
+      query = query.order(orderBy.column, { ascending: orderBy.ascending });
+    }
+
+    const { data, error } = await query;
+    if (error) return { data: allRows, error };
+    if (!data || data.length === 0) break;
+
+    allRows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return { data: allRows, error: null };
 }
 
 export async function fetchDatabaseOrders(): Promise<DatabaseOrder[]> {
   try {
-    const res = await fetch('/api/admin/orders');
+    const res = await fetch('/api/admin/orders', { cache: 'no-store' });
     if (res.ok) {
       const json = await res.json();
-      if (json.success && Array.isArray(json.orders)) {
-        return json.orders;
+      const apiOrders = Array.isArray(json.orders)
+        ? json.orders
+        : Array.isArray(json.data)
+          ? json.data
+          : null;
+      if (json.success && apiOrders) {
+        return apiOrders;
       }
     }
   } catch (e) {
@@ -31,59 +68,46 @@ export async function fetchDatabaseOrders(): Promise<DatabaseOrder[]> {
   }
 
   const supabase = createClient();
-  
+
   try {
-    // 1. Fetch profiles table map
-    const { data: profileList } = await supabase.from('profiles').select('*');
+    // 1. Fetch ALL profiles (paginated past 1,000-row cap)
+    const { data: profileList } = await fetchAllClientRows(supabase, 'profiles');
     const profileMap = new Map<string, { name: string; email: string; role: 'normal' | 'silver' | 'gold' }>();
-    if (profileList) {
-      profileList.forEach((p: any) => {
-        if (p.id) {
-          let role: 'normal' | 'silver' | 'gold' = 'normal';
-          const rawRole = (p.role || p.reseller_tier || '').toLowerCase();
-          if (rawRole.includes('gold')) role = 'gold';
-          else if (rawRole.includes('silver') || rawRole.includes('reseller')) role = 'silver';
-          
-          profileMap.set(p.id, {
-            name: p.name || p.email?.split('@')[0] || 'Customer',
-            email: p.email || '',
-            role,
-          });
-        }
-      });
-    }
+    profileList.forEach((p: any) => {
+      if (p.id) {
+        let role: 'normal' | 'silver' | 'gold' = 'normal';
+        const rawRole = (p.role || p.reseller_tier || '').toLowerCase();
+        if (rawRole.includes('gold')) role = 'gold';
+        else if (rawRole.includes('silver') || rawRole.includes('reseller')) role = 'silver';
 
-    // 2. Query orders table directly
-    const { data: ordersRows, error: ordersErr } = await supabase
-      .from('orders')
-      .select('*')
-      .order('created_at', { ascending: false });
+        profileMap.set(p.id, {
+          name: p.name || p.email?.split('@')[0] || 'Customer',
+          email: p.email || '',
+          role,
+        });
+      }
+    });
 
-    // 3. Query purchase_transactions table directly
-    const { data: txRows, error: txErr } = await supabase
-      .from('purchase_transactions')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (ordersErr) console.warn('Supabase orders query note:', ordersErr.message);
-    if (txErr) console.warn('Supabase tx query note:', txErr.message);
-
-    // 4. Combine rows by ID to avoid duplicates and ensure all customer transactions are captured
-    const combinedMap = new Map<string, any>();
-    if (txRows) {
-      txRows.forEach((row: any) => {
-        if (row && row.id) combinedMap.set(row.id, row);
-      });
-    }
-    if (ordersRows) {
-      ordersRows.forEach((row: any) => {
-        if (row && row.id) combinedMap.set(row.id, row);
-      });
-    }
-
-    const activeRows = Array.from(combinedMap.values()).sort(
-      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    // 2. Fetch ALL orders (paginated past 1,000-row cap)
+    const { data: ordersRows, error: ordersErr } = await fetchAllClientRows(
+      supabase,
+      'orders',
+      { column: 'created_at', ascending: false }
     );
+    if (ordersErr) console.warn('Supabase orders query note:', ordersErr.message);
+
+    // Only fall back to purchase_transactions if orders table returned zero rows
+    // (avoid double-counting because purchase_transactions uses distinct UUIDs from orders)
+    let activeRows = ordersRows;
+    if (activeRows.length === 0) {
+      const { data: txRows, error: txErr } = await fetchAllClientRows(
+        supabase,
+        'purchase_transactions',
+        { column: 'created_at', ascending: false }
+      );
+      if (txErr) console.warn('Supabase tx query note:', txErr.message);
+      activeRows = txRows;
+    }
 
     if (activeRows.length > 0) {
       return activeRows.map((row: any) => {
@@ -103,6 +127,7 @@ export async function fetchDatabaseOrders(): Promise<DatabaseOrder[]> {
         const cName = userProf?.name || 'Customer Account';
         const cEmail = userProf?.email || 'user@shadowstorelk.com';
         const cRole = userProf?.role || (row.user_role === 'gold' ? 'gold' : row.user_role === 'silver' ? 'silver' : 'normal');
+        const createdDate = new Date(row.created_at || Date.now());
 
         return {
           id: `#${(row.id || '').substring(0, 4).toUpperCase()}`,
@@ -117,8 +142,14 @@ export async function fetchDatabaseOrders(): Promise<DatabaseOrder[]> {
           fulfillmentStatus: normStatus as any,
           paymentMethod: row.payment_method === 'ez_cash' ? 'DIALOG EZ CASH' : (row.payment_method || 'BANK TRANSFER').toUpperCase(),
           paymentReceipt: row.receipt_path || row.receipt_url || null,
-          date: new Date(row.created_at || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-          timestamp: new Date(row.created_at || Date.now()).toLocaleString(),
+          date: createdDate.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            timeZone: 'Asia/Colombo',
+          }),
+          timestamp: createdDate.toLocaleString('en-US', { timeZone: 'Asia/Colombo' }),
+          createdAt: row.created_at || createdDate.toISOString(),
         };
       });
     }

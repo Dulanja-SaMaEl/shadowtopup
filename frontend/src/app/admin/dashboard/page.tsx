@@ -421,7 +421,12 @@ export default function AdminDashboardPage() {
         // Recalculate profit metrics using formula: Weekly + Monthly + Lite + Etc
         recalculateProfitsWithOrders(dbOrders, currentProfits);
 
-        const todayDateStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        const todayDateStr = new Date().toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'Asia/Colombo',
+        });
         const todaySum = dbOrders
           .filter((o) => o.fulfillmentStatus === 'COMPLETED' && o.date === todayDateStr)
           .reduce((acc, o) => acc + o.totalAmount, 0);
@@ -510,7 +515,7 @@ export default function AdminDashboardPage() {
                 LKR {todayRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}
               </h3>
               <p className="text-[10px] text-purple-400 font-bold font-mono">
-                {allDbOrders.filter((o) => o.fulfillmentStatus === 'COMPLETED' && o.date === new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })).length} Today&apos;s Orders
+                {allDbOrders.filter((o) => o.fulfillmentStatus === 'COMPLETED' && o.date === new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Colombo' })).length} Today&apos;s Orders
               </p>
             </div>
             <div className="w-10 h-10 rounded-2xl bg-purple-600/20 border border-purple-500/40 flex items-center justify-center text-purple-300">
