@@ -21,7 +21,7 @@ import ChristmasSaleBannerCard from '@/components/ChristmasSaleBannerCard';
 import { createClient } from '@supabase/supabase-js';
 import { getRestockAlert } from '@/lib/restockAlertService';
 import { getSeasonalPromo } from '@/lib/seasonalPromoService';
-import { formatCurrency } from '@/lib/pricing';
+import { formatCurrency, getMembershipPeakSale } from '@/lib/pricing';
 import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import { VisaLogo, MastercardLogo, EzCashLogo } from '@/components/PaymentLogos';
 import {
@@ -407,17 +407,40 @@ export default async function HomePage() {
                   </div>
 
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#0e0b20] border border-purple-950/50 hover:border-purple-500/40 text-xs transition-colors">
-                      <div>
-                        <span className="font-semibold text-white block">Weekly Membership</span>
-                        <span className="text-[10px] text-purple-300/80 font-mono">
-                          {weeklyPkg?.diamond_amount ? `${weeklyPkg.diamond_amount} Diamonds value` : '445 Diamonds value'}
-                        </span>
-                      </div>
-                      <span className="font-mono font-bold text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.3)]">
-                        {formatCurrency(weeklyPkg?.normal_price || 562)}
-                      </span>
-                    </div>
+                    {(() => {
+                      const weeklyPrice = Number(weeklyPkg?.normal_price || 570);
+                      const weeklySale = getMembershipPeakSale(
+                        weeklyPkg || { id: '11111111-1111-1111-1111-111111111010', package_name: 'Weekly Subscription' },
+                        weeklyPrice
+                      );
+                      return (
+                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#0e0b20] border border-purple-950/50 hover:border-purple-500/40 text-xs transition-colors">
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-white">Weekly Membership</span>
+                              {weeklySale && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[9px] font-mono font-extrabold">
+                                  {weeklySale.percentOff}% OFF
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-purple-300/80 font-mono">
+                              {weeklyPkg?.diamond_amount ? `${weeklyPkg.diamond_amount} Diamonds value` : '445 Diamonds value'}
+                            </span>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="font-mono font-bold text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.3)] block">
+                              {formatCurrency(weeklyPrice)}
+                            </span>
+                            {weeklySale && (
+                              <span className="text-[9px] font-mono text-slate-500 line-through block">
+                                {formatCurrency(weeklySale.peakPrice)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#0e0b20] border border-purple-950/50 hover:border-purple-500/40 text-xs transition-colors">
                       <div>
@@ -429,29 +452,75 @@ export default async function HomePage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#0e0b20] border border-purple-950/50 hover:border-purple-500/40 text-xs transition-colors">
-                      <div>
-                        <span className="font-semibold text-white block">Monthly Membership</span>
-                        <span className="text-[10px] text-purple-300/80 font-mono">
-                          {monthlyPkg?.diamond_amount ? `${Number(monthlyPkg.diamond_amount).toLocaleString('en-US')} Diamonds value` : '2,500 Diamonds value'}
-                        </span>
-                      </div>
-                      <span className="font-mono font-bold text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.3)]">
-                        {formatCurrency(monthlyPkg?.normal_price || 2862)}
-                      </span>
-                    </div>
+                    {(() => {
+                      const monthlyPrice = Number(monthlyPkg?.normal_price || 2790);
+                      const monthlySale = getMembershipPeakSale(
+                        monthlyPkg || { id: '11111111-1111-1111-1111-111111111011', package_name: 'Monthly Subscription' },
+                        monthlyPrice
+                      );
+                      return (
+                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#0e0b20] border border-purple-950/50 hover:border-purple-500/40 text-xs transition-colors">
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-white">Monthly Membership</span>
+                              {monthlySale && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[9px] font-mono font-extrabold">
+                                  {monthlySale.percentOff}% OFF
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-purple-300/80 font-mono">
+                              {monthlyPkg?.diamond_amount ? `${Number(monthlyPkg.diamond_amount).toLocaleString('en-US')} Diamonds value` : '2,500 Diamonds value'}
+                            </span>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="font-mono font-bold text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.3)] block">
+                              {formatCurrency(monthlyPrice)}
+                            </span>
+                            {monthlySale && (
+                              <span className="text-[9px] font-mono text-slate-500 line-through block">
+                                {formatCurrency(monthlySale.peakPrice)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
-                    <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#0e0b20] border border-purple-950/50 hover:border-purple-500/40 text-xs transition-colors">
-                      <div>
-                        <span className="font-semibold text-white block">Weekly Lite</span>
-                        <span className="text-[10px] text-purple-300/80 font-mono">
-                          {litePkg?.diamond_amount ? `${litePkg.diamond_amount} Diamonds value` : '90 Diamonds value'}
-                        </span>
-                      </div>
-                      <span className="font-mono font-bold text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.3)]">
-                        {formatCurrency(litePkg?.normal_price || 137)}
-                      </span>
-                    </div>
+                    {(() => {
+                      const litePrice = Number(litePkg?.normal_price || 140);
+                      const liteSale = getMembershipPeakSale(
+                        litePkg || { id: '11111111-1111-1111-1111-111111111009', package_name: 'Weekly Lite Pack' },
+                        litePrice
+                      );
+                      return (
+                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-[#0e0b20] border border-purple-950/50 hover:border-purple-500/40 text-xs transition-colors">
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-white">Weekly Lite</span>
+                              {liteSale && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[9px] font-mono font-extrabold">
+                                  {liteSale.percentOff}% OFF
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] text-purple-300/80 font-mono">
+                              {litePkg?.diamond_amount ? `${litePkg.diamond_amount} Diamonds value` : '90 Diamonds value'}
+                            </span>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="font-mono font-bold text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.3)] block">
+                              {formatCurrency(litePrice)}
+                            </span>
+                            {liteSale && (
+                              <span className="text-[9px] font-mono text-slate-500 line-through block">
+                                {formatCurrency(liteSale.peakPrice)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <Link

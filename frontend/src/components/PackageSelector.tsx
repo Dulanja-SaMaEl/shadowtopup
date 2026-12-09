@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Package, UserRole } from '@/types/database';
-import { calculatePackagePrice, formatCurrency } from '@/lib/pricing';
+import { calculatePackagePrice, formatCurrency, getMembershipPeakSale } from '@/lib/pricing';
 import { Diamond, Check, ShieldAlert, CreditCard, Landmark, Upload, Loader2, Crown, Calendar, Sparkles, Wallet, ShoppingCart, CheckCircle2, XCircle, AlertTriangle, Zap, Smartphone, Copy, X, RefreshCw, Clock } from 'lucide-react';
 import TransactionReceiptModal from './TransactionReceiptModal';
 import OrderProcessingModal from './OrderProcessingModal';
@@ -510,6 +510,7 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
             const isEvo = pkg.package_type === 'evo_access';
             const isLevelUp = pkg.package_type === 'levelup_pass';
             const hasDiscount = Boolean(effectiveRole && effectiveRole !== 'normal' && pkg.normal_price && finalPrice < Number(pkg.normal_price));
+            const peakSale = isMembership ? getMembershipPeakSale(pkg, finalPrice) : null;
 
             const subTitle = isMembership
               ? (pkg.diamond_amount > 0 ? `Membership (${pkg.diamond_amount} Diamonds)` : 'Subscription Membership')
@@ -562,17 +563,30 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
                       <span className="text-sm font-bold text-emerald-400 font-mono drop-shadow-[0_0_8px_rgba(52,211,153,0.35)]">
                         {formatCurrency(finalPrice)}
                       </span>
-                      {hasDiscount && (
+                      {hasDiscount ? (
                         <span className="text-[10px] text-slate-500 line-through font-mono">
                           {formatCurrency(Number(pkg.normal_price))}
                         </span>
-                      )}
+                      ) : peakSale ? (
+                        <span className="text-[10px] text-slate-500 line-through font-mono">
+                          {formatCurrency(peakSale.peakPrice)}
+                        </span>
+                      ) : null}
                     </div>
-                    {hasDiscount && (
+                    {hasDiscount ? (
                       <span className="text-[9px] font-mono font-bold text-amber-400 block mt-0.5">
                         Save {formatCurrency(Number(pkg.normal_price) - finalPrice)}
                       </span>
-                    )}
+                    ) : peakSale ? (
+                      <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[10px] font-mono font-extrabold tracking-wide">
+                          {peakSale.percentOff}% OFF
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-mono font-bold">
+                          -LKR {peakSale.savedAmount.toLocaleString('en-US')}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="flex items-center gap-1.5">
