@@ -574,9 +574,14 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
                       ) : null}
                     </div>
                     {hasDiscount ? (
-                      <span className="text-[9px] font-mono font-bold text-amber-400 block mt-0.5">
-                        Save {formatCurrency(Number(pkg.normal_price) - finalPrice)}
-                      </span>
+                      <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[10px] font-mono font-extrabold tracking-wide">
+                          {(((Number(pkg.normal_price) - finalPrice) / Number(pkg.normal_price)) * 100).toFixed(1)}% OFF
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10px] font-mono font-bold">
+                          -LKR {(Number(pkg.normal_price) - finalPrice).toLocaleString('en-US')}
+                        </span>
+                      </div>
                     ) : peakSale ? (
                       <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                         <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[10px] font-mono font-extrabold tracking-wide">
