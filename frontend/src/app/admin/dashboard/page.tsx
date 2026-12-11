@@ -42,6 +42,7 @@ import {
   Trophy,
   Calculator,
   Boxes,
+  ThumbsUp,
 } from 'lucide-react';
 
 export default function AdminDashboardPage() {
@@ -55,6 +56,16 @@ export default function AdminDashboardPage() {
   const [totalShellStock, setTotalShellStock] = useState(6495);
   const [basePrice1300, setBasePrice1300] = useState(3380);
   const [dbPackages, setDbPackages] = useState<Package[]>([]);
+
+  // Completely Isolated Free Fire Likes Sales Summary (NEVER mixed with Diamond/Shell sales)
+  const [likesSummary, setLikesSummary] = useState<{
+    totalSalesLkr: number;
+    todaySalesLkr: number;
+    netProfitLkr: number;
+    completedCount: number;
+    prepaidBalanceUsd: number | null;
+    customerEnabled: boolean;
+  } | null>(null);
 
   const unitShellCost = (basePrice1300 || 3380) / 1300;
   const currentStockValueLkr = totalShellStock * unitShellCost;
@@ -469,6 +480,28 @@ export default function AdminDashboardPage() {
         } catch (e) {
           console.warn('Note fetching stock endurance, pricing rules, or packages for dashboard:', e);
         }
+
+        // Fetch completely isolated FF Likes sales summary (kept strictly separate from Diamond totals)
+        try {
+          const likesRes = await fetch('/api/admin/likes', { cache: 'no-store' });
+          const likesJson = await likesRes.json();
+          if (likesJson.success && likesJson.metrics) {
+            setLikesSummary({
+              totalSalesLkr: Number(likesJson.metrics.totalSalesLkr || 0),
+              todaySalesLkr: Number(likesJson.metrics.todaySalesLkr || 0),
+              netProfitLkr: Number(likesJson.metrics.netProfitLkr || 0),
+              completedCount: Number(likesJson.metrics.completedCount || 0),
+              prepaidBalanceUsd:
+                likesJson.providerStatus?.success &&
+                likesJson.providerStatus?.usage?.prepaid_balance !== undefined
+                  ? Number(likesJson.providerStatus.usage.prepaid_balance)
+                  : null,
+              customerEnabled: Boolean(likesJson.config?.customerEnabled),
+            });
+          }
+        } catch (likesErr) {
+          console.warn('Note fetching isolated FF Likes metrics:', likesErr);
+        }
       } catch (err) {
         console.error('Error loading dashboard stats from database:', err);
       }
@@ -588,6 +621,70 @@ export default function AdminDashboardPage() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Separate Free Fire Likes Sales Strip (Strictly Isolated from Diamond Top-Up Revenue) */}
+      <div className="p-5 rounded-2xl bg-[#110e24] border border-cyan-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-300 shrink-0">
+            <ThumbsUp className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-black uppercase tracking-wider text-white">
+                Free Fire Likes Sales (Separate Ledger)
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase border ${
+                  likesSummary?.customerEnabled
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                }`}
+              >
+                {likesSummary?.customerEnabled ? 'Store: Live' : 'Store: Coming Soon'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Calculated independently from Garena Diamond / Shell top-ups.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-5 font-mono text-xs">
+          <div>
+            <span className="text-[10px] text-slate-500 uppercase block">Likes Total Sales</span>
+            <span className="text-white font-bold">
+              LKR {(likesSummary?.totalSalesLkr ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-500 uppercase block">Likes Today</span>
+            <span className="text-cyan-300 font-bold">
+              LKR {(likesSummary?.todaySalesLkr ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-500 uppercase block">Likes Net Profit</span>
+            <span className="text-emerald-400 font-bold">
+              LKR {(likesSummary?.netProfitLkr ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] text-slate-500 uppercase block">API Balance</span>
+            <span className="text-purple-300 font-bold">
+              {likesSummary?.prepaidBalanceUsd !== null && likesSummary?.prepaidBalanceUsd !== undefined
+                ? `$${likesSummary.prepaidBalanceUsd.toFixed(3)}`
+                : '—'}
+            </span>
+          </div>
+        </div>
+
+        <Link
+          href="/admin/likes"
+          className="px-4 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold uppercase tracking-wider text-center transition-all shrink-0"
+        >
+          Open Likes Hub
+        </Link>
       </div>
 
       {/* Package Profit Indicators (Formula Breakdown: Weekly, Monthly, Lite, +Etc.) */}

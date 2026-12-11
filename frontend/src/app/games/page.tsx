@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { Gamepad2, Zap, Clock, Lock, Sparkles, ChevronRight, Home, RefreshCw } from 'lucide-react';
+import { Gamepad2, Zap, Clock, Lock, Sparkles, ChevronRight, Home, RefreshCw, ThumbsUp } from 'lucide-react';
 import { createClient } from '@supabase/supabase-js';
 import { getRestockAlert } from '@/lib/restockAlertService';
+import { getFFLikesConfig } from '@/lib/ffLikesStore';
 import {
   SITE_NAME,
   createCanonicalUrl,
@@ -125,9 +126,10 @@ async function getGamesCatalog(): Promise<GameItem[]> {
 }
 
 export default async function GamesCatalogPage() {
-  const [games, restockAlert] = await Promise.all([
+  const [games, restockAlert, likesConfig] = await Promise.all([
     getGamesCatalog(),
     getRestockAlert(),
+    getFFLikesConfig(),
   ]);
 
   const breadcrumbSchema = generateBreadcrumbSchema([
@@ -173,6 +175,68 @@ export default async function GamesCatalogPage() {
 
         {/* Games Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+          {/* Free Fire Profile Likes Service Card (Visible as Coming Soon until enabled in Admin) */}
+          <Link
+            href="/games/free-fire-likes"
+            className={`group rounded-xl bg-[#110e24] border transition-all shadow-sm flex flex-col justify-between overflow-hidden ${
+              likesConfig.customerEnabled
+                ? 'border-cyan-500/50 hover:border-cyan-400 hover:shadow-[0_0_24px_rgba(6,182,212,0.22)]'
+                : 'border-amber-500/35 hover:border-amber-400/60 hover:shadow-[0_0_20px_rgba(245,158,11,0.16)]'
+            }`}
+          >
+            <div>
+              <div className="relative h-44 bg-gradient-to-br from-[#0e1629] via-[#120d26] to-[#080711] overflow-hidden border-b border-white/[0.08] flex items-center justify-center">
+                <div className="absolute inset-0 cyber-grid opacity-30 pointer-events-none" />
+                <div className="relative z-10 flex flex-col items-center gap-2">
+                  <div className="w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-300 shadow-[0_0_24px_rgba(6,182,212,0.2)] group-hover:scale-105 transition-transform">
+                    <ThumbsUp className="w-7 h-7" />
+                  </div>
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-cyan-300/90">
+                    100 / 200 • Daily Subs
+                  </span>
+                </div>
+                {likesConfig.customerEnabled ? (
+                  <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-semibold uppercase tracking-wide">
+                    Available Now
+                  </span>
+                ) : (
+                  <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/45 text-amber-300 text-[10px] font-mono font-bold uppercase tracking-wide flex items-center gap-1">
+                    <Clock className="w-3 h-3" /> Coming Soon
+                  </span>
+                )}
+              </div>
+
+              <div className="p-5">
+                <span className="text-[11px] font-mono uppercase text-cyan-400 font-medium block mb-1">
+                  Profile Boost Service
+                </span>
+                <h2 className="text-base font-bold text-white group-hover:text-cyan-300 transition-colors">
+                  Free Fire Profile Likes
+                </h2>
+                <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">
+                  {likesConfig.customerEnabled
+                    ? 'Instant 100 / 200 Free Fire profile likes & automated 7-day / 30-day daily subscriptions via UID.'
+                    : 'Automated 100 / 200 profile likes & daily subscriptions launching soon with all Shadow Store payment methods.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-5 pt-0">
+              <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between">
+                {likesConfig.customerEnabled ? (
+                  <span className="text-xs text-cyan-300 font-medium flex items-center gap-1.5">
+                    <Zap className="w-3.5 h-3.5 text-cyan-400" /> Instant UID Likes
+                  </span>
+                ) : (
+                  <span className="text-xs text-amber-300 font-mono flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" /> Preview Packages
+                  </span>
+                )}
+                <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-cyan-300 transition-colors" />
+              </div>
+            </div>
+          </Link>
+
           {games.map((game) => {
             const isPlayable = game.is_active || game.slug === 'free-fire';
 
