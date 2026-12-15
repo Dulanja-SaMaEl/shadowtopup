@@ -15,10 +15,93 @@ import {
   RotateCcw,
   ArrowRight,
   ExternalLink,
+  Megaphone,
+  Palette,
 } from 'lucide-react';
 import ChristmasSaleBannerCard, { computeTimeLeft } from '@/components/ChristmasSaleBannerCard';
 import ChristmasSnowfall from '@/components/ChristmasSnowfall';
-import type { SeasonalPromoConfig, SnowIntensity } from '@/lib/seasonalPromoService';
+import PromoSpotlightBanner, { PromoIconGlyph } from '@/components/PromoSpotlightBanner';
+import type {
+  PromoBannerIcon,
+  PromoBannerTheme,
+  PromoSpotlightConfig,
+  SeasonalPromoConfig,
+  SnowIntensity,
+} from '@/lib/seasonalPromoService';
+
+const DEFAULT_PROMO_BANNER: PromoSpotlightConfig = {
+  enabled: true,
+  showHomepageCard: true,
+  showTopStrip: false,
+  theme: 'cyan',
+  icon: 'thumbsup',
+  badgeText: 'NEW SERVICE · COMING SOON',
+  highlightTag: 'FREE FIRE LIKES',
+  headline: 'Free Fire Profile Likes Boost — Launching Soon on Shadow Store!',
+  subtext:
+    'Boost your Free Fire profile with fast, safe Player UID likes delivery. Zero password required — automated checkout with Shadow Wallet, Dialog eZ Cash & Visa/Mastercard.',
+  ctaText: 'Preview Free Fire Likes',
+  ctaHref: '/games/free-fire-likes',
+};
+
+const PROMO_BANNER_PRESETS: { label: string; config: Partial<PromoSpotlightConfig> }[] = [
+  {
+    label: 'FF Likes (Coming Soon)',
+    config: {
+      theme: 'cyan',
+      icon: 'thumbsup',
+      badgeText: 'NEW SERVICE · COMING SOON',
+      highlightTag: 'FREE FIRE LIKES',
+      headline: 'Free Fire Profile Likes Boost — Launching Soon on Shadow Store!',
+      subtext:
+        'Boost your Free Fire profile with fast, safe Player UID likes delivery. Zero password required — automated checkout with Shadow Wallet, Dialog eZ Cash & Visa/Mastercard.',
+      ctaText: 'Preview Free Fire Likes',
+      ctaHref: '/games/free-fire-likes',
+    },
+  },
+  {
+    label: 'FF Likes (Live Now)',
+    config: {
+      theme: 'emerald',
+      icon: 'thumbsup',
+      badgeText: 'NEW · LIVE NOW',
+      highlightTag: 'FREE FIRE LIKES',
+      headline: 'Free Fire Profile Likes Are Now Live — Instant Daily Likes Boost!',
+      subtext:
+        'Order instant Free Fire profile likes using only your Player UID. Fast automated delivery with Shadow Wallet, Dialog eZ Cash, Visa & Mastercard.',
+      ctaText: 'Order Free Fire Likes',
+      ctaHref: '/games/free-fire-likes',
+    },
+  },
+  {
+    label: 'Flash Sale',
+    config: {
+      theme: 'rose',
+      icon: 'flame',
+      badgeText: 'FLASH SALE',
+      highlightTag: 'LIMITED TIME OFFER',
+      headline: 'Weekend Flash Sale — Extra Discounts on Weekly & Monthly Passes!',
+      subtext:
+        'Grab discounted Free Fire memberships and diamond bundles with instant automated Player UID delivery while the flash deal lasts.',
+      ctaText: 'Shop Flash Sale',
+      ctaHref: '/games/free-fire',
+    },
+  },
+  {
+    label: 'Reseller Promo',
+    config: {
+      theme: 'purple',
+      icon: 'zap',
+      badgeText: 'RESELLER PROGRAM',
+      highlightTag: 'WHOLESALE RATES',
+      headline: 'Become a Shadow Store Reseller — Unlock Standard & Elite Wholesale Pricing!',
+      subtext:
+        'Start your own Free Fire top-up business with instant Shadow Wallet checkout, discounted shell margins, and automated 24/7 delivery.',
+      ctaText: 'View Reseller Plans',
+      ctaHref: '/reseller',
+    },
+  },
+];
 
 const DEFAULT_FORM: SeasonalPromoConfig = {
   snowfallEnabled: true,
@@ -35,6 +118,7 @@ const DEFAULT_FORM: SeasonalPromoConfig = {
   countdownEnabled: true,
   saleEndAt: '2026-12-26T23:59:59+05:30',
   autoHideOnExpiry: false,
+  promoBanner: { ...DEFAULT_PROMO_BANNER },
   updatedAt: '',
 };
 
@@ -63,7 +147,14 @@ export default function AdminPromotionsPage() {
         const res = await fetch('/api/admin/seasonal-promo', { cache: 'no-store' });
         const json = await res.json();
         if (active && res.ok && json.success && json.promo) {
-          setForm(json.promo);
+          setForm({
+            ...DEFAULT_FORM,
+            ...json.promo,
+            promoBanner: {
+              ...DEFAULT_PROMO_BANNER,
+              ...(json.promo.promoBanner || {}),
+            },
+          });
           setDateInput(toDatetimeLocalValue(json.promo.saleEndAt || ''));
         }
       } catch (err) {
@@ -115,12 +206,19 @@ export default function AdminPromotionsPage() {
         setFeedback({ type: 'error', message: json.message || 'Failed to save seasonal promo settings.' });
       } else {
         if (json.promo) {
-          setForm(json.promo);
+          setForm({
+            ...DEFAULT_FORM,
+            ...json.promo,
+            promoBanner: {
+              ...DEFAULT_PROMO_BANNER,
+              ...(json.promo.promoBanner || {}),
+            },
+          });
           setDateInput(toDatetimeLocalValue(json.promo.saleEndAt || ''));
         }
         setFeedback({
           type: 'success',
-          message: 'Saved! Snowfall animation and Christmas sales banner are now live on the storefront.',
+          message: 'Saved! Snowfall, seasonal banner, and promotion spotlight banner are now live on the storefront.',
         });
       }
     } catch (err: any) {
@@ -130,8 +228,18 @@ export default function AdminPromotionsPage() {
     }
   };
 
+  const updatePromoBanner = (patch: Partial<PromoSpotlightConfig>) => {
+    setForm((prev) => ({
+      ...prev,
+      promoBanner: {
+        ...prev.promoBanner,
+        ...patch,
+      },
+    }));
+  };
+
   const handleResetDefaults = () => {
-    setForm({ ...DEFAULT_FORM, updatedAt: form.updatedAt });
+    setForm({ ...DEFAULT_FORM, promoBanner: { ...DEFAULT_PROMO_BANNER }, updatedAt: form.updatedAt });
     setDateInput(toDatetimeLocalValue(DEFAULT_FORM.saleEndAt));
     setFeedback(null);
   };
@@ -161,10 +269,10 @@ export default function AdminPromotionsPage() {
             </span>
           </div>
           <h1 className="text-2xl font-black text-white tracking-wide uppercase mt-1.5">
-            Christmas Snowfall &amp; Sales Banner
+            Seasonal Effects &amp; Promotion Banners
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Toggle storefront snowfall, edit Christmas sale copy, and schedule your live countdown timer without code changes.
+            Toggle storefront snowfall, edit seasonal sale banners, and publish reusable promotion spotlights (like Free Fire Likes or any upcoming campaign).
           </p>
         </div>
 
@@ -509,6 +617,274 @@ export default function AdminPromotionsPage() {
                 Last saved: {new Date(form.updatedAt).toLocaleString()}
               </p>
             )}
+          </div>
+        </div>
+
+        {/* Reusable Promotion / Feature Spotlight Banner Section */}
+        <div className="p-6 rounded-2xl bg-[#141229] border border-cyan-500/30 space-y-5 shadow-xl shadow-black/30">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-white/5 pb-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Megaphone className="w-4 h-4 text-cyan-400" />
+                <h2 className="text-sm font-black text-white uppercase tracking-wider">
+                  Feature / Campaign Promotion Banner
+                </h2>
+                <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-300 text-[10px] font-mono font-bold uppercase">
+                  Reusable Any Promo
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Independent promotion banner for new features (currently preset for <strong className="text-cyan-300">Free Fire Likes</strong>) or any future flash sale, event, or announcement.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <span className={`text-xs font-mono font-bold ${form.promoBanner.enabled ? 'text-cyan-300' : 'text-slate-500'}`}>
+                {form.promoBanner.enabled ? 'ENABLED' : 'OFF'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={form.promoBanner.enabled}
+                aria-label="Toggle Feature Promotion Banner"
+                onClick={() => updatePromoBanner({ enabled: !form.promoBanner.enabled })}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+                  form.promoBanner.enabled
+                    ? 'bg-cyan-500 border-cyan-300/60'
+                    : 'bg-slate-800 border-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    form.promoBanner.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* 1-Click Campaign Templates */}
+          <div className="space-y-2">
+            <span className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+              1-Click Promotion Templates (Edit freely after applying)
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {PROMO_BANNER_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => updatePromoBanner({ ...preset.config, enabled: true })}
+                  className="px-3 py-1.5 rounded-xl bg-[#0e0c1f] hover:bg-cyan-950/60 border border-slate-800 hover:border-cyan-500/40 text-[11px] font-bold text-slate-300 hover:text-cyan-200 transition-colors"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Placement + Theme + Icon Controls */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left: Copy & CTA */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                    Promo Badge
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={form.promoBanner.badgeText}
+                    onChange={(e) => updatePromoBanner({ badgeText: e.target.value })}
+                    placeholder="NEW SERVICE · COMING SOON"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 focus:border-cyan-400/60 focus:outline-none text-xs text-white font-semibold"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                    Highlight Tag
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={form.promoBanner.highlightTag}
+                    onChange={(e) => updatePromoBanner({ highlightTag: e.target.value })}
+                    placeholder="FREE FIRE LIKES"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 focus:border-cyan-400/60 focus:outline-none text-xs text-white font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                  Promotion Headline
+                </label>
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={form.promoBanner.headline}
+                  onChange={(e) => updatePromoBanner({ headline: e.target.value })}
+                  placeholder="Free Fire Profile Likes Boost — Launching Soon on Shadow Store!"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 focus:border-cyan-400/60 focus:outline-none text-xs text-white font-semibold"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                  Promotion Description
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={280}
+                  value={form.promoBanner.subtext}
+                  onChange={(e) => updatePromoBanner({ subtext: e.target.value })}
+                  placeholder="Describe your promotion or new feature..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 focus:border-cyan-400/60 focus:outline-none text-xs text-white leading-relaxed resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                    Button Text
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={form.promoBanner.ctaText}
+                    onChange={(e) => updatePromoBanner({ ctaText: e.target.value })}
+                    placeholder="Preview Free Fire Likes"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 focus:border-cyan-400/60 focus:outline-none text-xs text-white font-semibold"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                    Destination Path
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={form.promoBanner.ctaHref}
+                    onChange={(e) => updatePromoBanner({ ctaHref: e.target.value })}
+                    placeholder="/games/free-fire-likes"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 focus:border-cyan-400/60 focus:outline-none text-xs text-cyan-300 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Placement, Theme & Icon */}
+            <div className="lg:col-span-5 space-y-4 p-4 rounded-2xl bg-[#0e0c1f] border border-slate-800/80">
+              <div className="space-y-2.5">
+                <span className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                  Where To Show
+                </span>
+                <label className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#141229] border border-slate-800 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-bold text-slate-200">Homepage Spotlight Card</div>
+                    <div className="text-[11px] text-slate-400">Featured promotion banner on homepage</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form.promoBanner.showHomepageCard}
+                    disabled={!form.promoBanner.enabled}
+                    onChange={(e) => updatePromoBanner({ showHomepageCard: e.target.checked })}
+                    className="w-4 h-4 rounded accent-cyan-400 cursor-pointer disabled:opacity-40"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#141229] border border-slate-800 cursor-pointer">
+                  <div>
+                    <div className="text-xs font-bold text-slate-200">Global Top Announcement Strip</div>
+                    <div className="text-[11px] text-slate-400">Slim dismissible ribbon across all pages</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form.promoBanner.showTopStrip}
+                    disabled={!form.promoBanner.enabled}
+                    onChange={(e) => updatePromoBanner({ showTopStrip: e.target.checked })}
+                    className="w-4 h-4 rounded accent-cyan-400 cursor-pointer disabled:opacity-40"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-white/5">
+                <span className="flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                  <Palette className="w-3 h-3 text-cyan-400" />
+                  Banner Color Theme
+                </span>
+                <div className="grid grid-cols-5 gap-2">
+                  {(
+                    [
+                      { id: 'cyan', label: 'Cyan', dot: 'bg-cyan-400' },
+                      { id: 'purple', label: 'Purple', dot: 'bg-purple-400' },
+                      { id: 'emerald', label: 'Green', dot: 'bg-emerald-400' },
+                      { id: 'amber', label: 'Gold', dot: 'bg-amber-400' },
+                      { id: 'rose', label: 'Rose', dot: 'bg-rose-400' },
+                    ] as { id: PromoBannerTheme; label: string; dot: string }[]
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => updatePromoBanner({ theme: t.id })}
+                      className={`py-2 px-1.5 rounded-xl border text-[10px] font-mono font-bold flex flex-col items-center gap-1 transition-all ${
+                        form.promoBanner.theme === t.id
+                          ? 'bg-white/10 border-white/40 text-white'
+                          : 'bg-[#141229] border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span className={`w-3 h-3 rounded-full ${t.dot}`} />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-white/5">
+                <span className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                  Banner Icon
+                </span>
+                <div className="grid grid-cols-6 gap-2">
+                  {(
+                    [
+                      { id: 'thumbsup', label: 'Likes' },
+                      { id: 'sparkles', label: 'New' },
+                      { id: 'megaphone', label: 'Promo' },
+                      { id: 'flame', label: 'Hot' },
+                      { id: 'zap', label: 'Fast' },
+                      { id: 'gift', label: 'Gift' },
+                    ] as { id: PromoBannerIcon; label: string }[]
+                  ).map((ic) => (
+                    <button
+                      key={ic.id}
+                      type="button"
+                      onClick={() => updatePromoBanner({ icon: ic.id })}
+                      className={`py-2 rounded-xl border text-[9px] font-mono font-bold flex flex-col items-center gap-1 transition-all ${
+                        form.promoBanner.icon === ic.id
+                          ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-300'
+                          : 'bg-[#141229] border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <PromoIconGlyph icon={ic.id} className="w-3.5 h-3.5" />
+                      <span>{ic.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Preview of Reusable Promotion Banner */}
+          <div className="space-y-2 pt-3 border-t border-white/5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
+                Live Promotion Spotlight Preview
+              </span>
+              <span className="text-[10px] font-mono text-slate-500">
+                Status: <strong className={form.promoBanner.enabled ? 'text-cyan-300' : 'text-slate-500'}>{form.promoBanner.enabled ? 'VISIBLE ON STOREFRONT' : 'HIDDEN'}</strong>
+              </span>
+            </div>
+            <PromoSpotlightBanner bannerOverride={form.promoBanner} isPreview />
           </div>
         </div>
 

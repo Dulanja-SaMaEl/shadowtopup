@@ -56,6 +56,22 @@ export async function POST(request: NextRequest) {
     if (typeof body.countdownEnabled === 'boolean') updates.countdownEnabled = body.countdownEnabled;
     if (typeof body.saleEndAt === 'string') updates.saleEndAt = body.saleEndAt;
     if (typeof body.autoHideOnExpiry === 'boolean') updates.autoHideOnExpiry = body.autoHideOnExpiry;
+    if (body.promoBanner && typeof body.promoBanner === 'object') {
+      const pb = body.promoBanner;
+      const pbUpdates: Record<string, any> = {};
+      if (typeof pb.enabled === 'boolean') pbUpdates.enabled = pb.enabled;
+      if (typeof pb.showHomepageCard === 'boolean') pbUpdates.showHomepageCard = pb.showHomepageCard;
+      if (typeof pb.showTopStrip === 'boolean') pbUpdates.showTopStrip = pb.showTopStrip;
+      if (typeof pb.theme === 'string') pbUpdates.theme = pb.theme;
+      if (typeof pb.icon === 'string') pbUpdates.icon = pb.icon;
+      if (typeof pb.badgeText === 'string') pbUpdates.badgeText = pb.badgeText;
+      if (typeof pb.highlightTag === 'string') pbUpdates.highlightTag = pb.highlightTag;
+      if (typeof pb.headline === 'string') pbUpdates.headline = pb.headline;
+      if (typeof pb.subtext === 'string') pbUpdates.subtext = pb.subtext;
+      if (typeof pb.ctaText === 'string') pbUpdates.ctaText = pb.ctaText;
+      if (typeof pb.ctaHref === 'string') pbUpdates.ctaHref = pb.ctaHref;
+      updates.promoBanner = pbUpdates;
+    }
 
     const updated = await updateSeasonalPromo(updates);
 

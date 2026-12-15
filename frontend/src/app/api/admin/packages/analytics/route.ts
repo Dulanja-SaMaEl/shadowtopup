@@ -18,6 +18,16 @@ function getColomboDateKey(date: Date): string {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' }); // YYYY-MM-DD
 }
 
+function isValidYmd(val: string | null): val is string {
+  return Boolean(val && /^\d{4}-\d{2}-\d{2}$/.test(val));
+}
+
+function shiftYmd(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0));
+  return dt.toISOString().slice(0, 10);
+}
+
 export async function GET(request: NextRequest) {
   try {
     const admin = await requireAdmin();
@@ -33,6 +43,8 @@ export async function GET(request: NextRequest) {
 
     const adminSupabase = createAdminClient(supabaseUrl, supabaseServiceKey);
     const range = String(request.nextUrl.searchParams.get('range') || 'all').toLowerCase();
+    const rawStart = request.nextUrl.searchParams.get('startDate');
+    const rawEnd = request.nextUrl.searchParams.get('endDate');
 
     const [{ data: dbPackages }, accounts, pricing, routingMap] = await Promise.all([
       adminSupabase.from('packages').select('*'),
@@ -55,15 +67,38 @@ export async function GET(request: NextRequest) {
     // Determine date cutoff in Colombo time
     const now = new Date();
     const todayKey = getColomboDateKey(now);
+    const yesterdayKey = shiftYmd(todayKey, -1);
     const monthPrefix = todayKey.slice(0, 7); // YYYY-MM
     let sinceIso: string | null = null;
-    if (range === '7d') {
+    let untilIso: string | null = null;
+    let customStartKey: string | null = null;
+    let customEndKey: string | null = null;
+
+    if (range === 'custom') {
+      const validStart = isValidYmd(rawStart) ? rawStart : null;
+      const validEnd = isValidYmd(rawEnd) ? rawEnd : null;
+      let startKey = validStart || validEnd || todayKey;
+      let endKey = validEnd || validStart || todayKey;
+      if (startKey > endKey) {
+        const tmp = startKey;
+        startKey = endKey;
+        endKey = tmp;
+      }
+      customStartKey = startKey;
+      customEndKey = endKey;
+      // Wide UTC buffer around Colombo day boundaries (UTC+05:30), exact match done in JS
+      sinceIso = `${shiftYmd(startKey, -1)}T00:00:00.000Z`;
+      untilIso = `${shiftYmd(endKey, 1)}T23:59:59.999Z`;
+    } else if (range === '7d') {
       sinceIso = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
     } else if (range === '30d') {
       sinceIso = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
     } else if (range === 'today') {
       // Broad 36h query, exact Colombo day filter in JS
       sinceIso = new Date(now.getTime() - 36 * 60 * 60 * 1000).toISOString();
+    } else if (range === 'yesterday') {
+      sinceIso = `${shiftYmd(yesterdayKey, -1)}T00:00:00.000Z`;
+      untilIso = `${shiftYmd(yesterdayKey, 1)}T23:59:59.999Z`;
     } else if (range === 'month') {
       sinceIso = new Date(now.getTime() - 33 * 24 * 60 * 60 * 1000).toISOString();
     }
@@ -80,6 +115,7 @@ export async function GET(request: NextRequest) {
         .range(from, from + 999);
 
       if (sinceIso) query = query.gte('created_at', sinceIso);
+      if (untilIso) query = query.lte('created_at', untilIso);
 
       const { data, error } = await query;
       if (error) {
@@ -114,7 +150,11 @@ export async function GET(request: NextRequest) {
       const createdDate = new Date(o.created_at);
       const colomboKey = getColomboDateKey(createdDate);
       if (range === 'today' && colomboKey !== todayKey) continue;
+      if (range === 'yesterday' && colomboKey !== yesterdayKey) continue;
       if (range === 'month' && !colomboKey.startsWith(monthPrefix)) continue;
+      if (range === 'custom' && customStartKey && customEndKey) {
+        if (colomboKey < customStartKey || colomboKey > customEndKey) continue;
+      }
 
       const rawName = String(o.package_name || 'Other Package').trim();
       const lowerName = rawName.toLowerCase();
@@ -209,6 +249,11 @@ export async function GET(request: NextRequest) {
       {
         success: true,
         range,
+        period: {
+          range,
+          startDate: customStartKey || (range === 'today' ? todayKey : range === 'yesterday' ? yesterdayKey : null),
+          endDate: customEndKey || (range === 'today' ? todayKey : range === 'yesterday' ? yesterdayKey : null),
+        },
         rates: {
           myUnitCost,
           sgUnitCost,

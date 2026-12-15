@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import CustomerReviewsSection from '@/components/CustomerReviewsSection';
 import ChristmasSaleBannerCard from '@/components/ChristmasSaleBannerCard';
+import PromoSpotlightBanner from '@/components/PromoSpotlightBanner';
 import { createClient } from '@supabase/supabase-js';
 import { getRestockAlert } from '@/lib/restockAlertService';
 import { getSeasonalPromo } from '@/lib/seasonalPromoService';
@@ -346,6 +347,13 @@ export default async function HomePage() {
         {seasonalPromo?.bannerEnabled && seasonalPromo?.showFeaturedCard && (
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
             <ChristmasSaleBannerCard initialPromo={seasonalPromo} variant="hero" />
+          </div>
+        )}
+
+        {/* Reusable Feature / Campaign Promotion Spotlight Banner (e.g., Free Fire Likes or any upcoming promo) */}
+        {seasonalPromo?.promoBanner?.enabled && seasonalPromo?.promoBanner?.showHomepageCard && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <PromoSpotlightBanner initialPromo={seasonalPromo} />
           </div>
         )}
 

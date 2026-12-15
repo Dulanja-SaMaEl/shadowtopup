@@ -29,6 +29,7 @@ import {
   ArrowUpDown,
   Search,
   SlidersHorizontal,
+  Calendar,
 } from 'lucide-react';
 
 const DIAMOND_CDN = 'https://cdn-gop.garenanow.com/gop/app/0000/100/067/point.png';
@@ -151,7 +152,10 @@ export default function AdminPackagesPage() {
   const [overrideInputValue, setOverrideInputValue] = useState<string>('');
 
   // Package-wise sales & profit analytics state
-  const [analyticsRange, setAnalyticsRange] = useState<'all' | 'today' | '7d' | '30d' | 'month'>('all');
+  const todayColombo = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
+  const [analyticsRange, setAnalyticsRange] = useState<'all' | 'today' | 'yesterday' | '7d' | '30d' | 'month' | 'custom'>('all');
+  const [customStartDate, setCustomStartDate] = useState<string>(todayColombo);
+  const [customEndDate, setCustomEndDate] = useState<string>(todayColombo);
   const [analyticsSort, setAnalyticsSort] = useState<'profit' | 'sales' | 'orders' | 'margin'>('profit');
   const [analyticsSearch, setAnalyticsSearch] = useState('');
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
@@ -248,10 +252,19 @@ export default function AdminPackagesPage() {
     setLoading(false);
   };
 
-  const loadAnalytics = async (range = analyticsRange) => {
+  const loadAnalytics = async (
+    range = analyticsRange,
+    startDate = customStartDate,
+    endDate = customEndDate
+  ) => {
     setAnalyticsLoading(true);
     try {
-      const res = await fetch(`/api/admin/packages/analytics?range=${encodeURIComponent(range)}`, {
+      const qs = new URLSearchParams({ range });
+      if (range === 'custom') {
+        if (startDate) qs.set('startDate', startDate);
+        if (endDate) qs.set('endDate', endDate);
+      }
+      const res = await fetch(`/api/admin/packages/analytics?${qs.toString()}`, {
         cache: 'no-store',
       });
       const data = await res.json();
@@ -310,7 +323,7 @@ export default function AdminPackagesPage() {
 
   useEffect(() => {
     if (viewMode === 'analytics') {
-      loadAnalytics(analyticsRange);
+      loadAnalytics(analyticsRange, customStartDate, customEndDate);
     }
   }, [viewMode, analyticsRange]);
 
@@ -1104,75 +1117,154 @@ export default function AdminPackagesPage() {
       ) : (
         /* PACKAGE-WISE SALES & PROFIT ANALYTICS VIEW */
         <div className="space-y-6">
-          {/* Controls Bar: Range Pills, Search, Sort, Refresh */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-2xl bg-[#141229] border border-purple-950/50">
-            <div className="flex flex-wrap items-center gap-2">
-              {[
-                { id: 'all', label: 'All Time' },
-                { id: 'today', label: 'Today' },
-                { id: '7d', label: 'Last 7 Days' },
-                { id: '30d', label: 'Last 30 Days' },
-                { id: 'month', label: 'This Month' },
-              ].map((opt) => (
+          {/* Controls Bar: Range Pills, Custom Date Selector, Search, Sort, Refresh */}
+          <div className="p-4 rounded-2xl bg-[#141229] border border-purple-950/50 space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { id: 'all', label: 'All Time' },
+                  { id: 'today', label: 'Today' },
+                  { id: 'yesterday', label: 'Yesterday' },
+                  { id: '7d', label: 'Last 7 Days' },
+                  { id: '30d', label: 'Last 30 Days' },
+                  { id: 'month', label: 'This Month' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setAnalyticsRange(opt.id as any)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all ${
+                      analyticsRange === opt.id
+                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
+                        : 'bg-[#0e0c1f] border border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={analyticsSearch}
+                    onChange={(e) => setAnalyticsSearch(e.target.value)}
+                    placeholder="Filter package..."
+                    className="pl-8 pr-3 py-1.5 rounded-xl bg-[#0e0c1f] border border-slate-800 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500 w-44"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-[#0e0c1f] border border-slate-800 rounded-xl px-2.5 py-1.5">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                  <select
+                    value={analyticsSort}
+                    onChange={(e) => setAnalyticsSort(e.target.value as any)}
+                    aria-label="Sort package analytics"
+                    className="bg-transparent text-xs font-mono font-bold text-slate-200 focus:outline-none"
+                  >
+                    <option value="profit" className="bg-[#0e0c1f]">
+                      Sort: Net Profit
+                    </option>
+                    <option value="sales" className="bg-[#0e0c1f]">
+                      Sort: Total Sales
+                    </option>
+                    <option value="orders" className="bg-[#0e0c1f]">
+                      Sort: Orders Count
+                    </option>
+                    <option value="margin" className="bg-[#0e0c1f]">
+                      Sort: Margin %
+                    </option>
+                  </select>
+                </div>
+
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => setAnalyticsRange(opt.id as any)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all ${
-                    analyticsRange === opt.id
-                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
-                      : 'bg-[#0e0c1f] border border-slate-800 text-slate-400 hover:text-white'
-                  }`}
+                  onClick={() => loadAnalytics(analyticsRange, customStartDate, customEndDate)}
+                  disabled={analyticsLoading}
+                  className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-mono font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
                 >
-                  {opt.label}
+                  <RefreshCw className={`w-3.5 h-3.5 ${analyticsLoading ? 'animate-spin' : ''}`} />
+                  Refresh
                 </button>
-              ))}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={analyticsSearch}
-                  onChange={(e) => setAnalyticsSearch(e.target.value)}
-                  placeholder="Filter package..."
-                  className="pl-8 pr-3 py-1.5 rounded-xl bg-[#0e0c1f] border border-slate-800 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-purple-500 w-44"
-                />
-              </div>
+            {/* Custom Date / Range Selector Row */}
+            <div className="pt-3 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <Calendar className="w-3.5 h-3.5 text-cyan-400" />
+                  Custom Date:
+                </span>
 
-              <div className="flex items-center gap-1.5 bg-[#0e0c1f] border border-slate-800 rounded-xl px-2.5 py-1.5">
-                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-                <select
-                  value={analyticsSort}
-                  onChange={(e) => setAnalyticsSort(e.target.value as any)}
-                  aria-label="Sort package analytics"
-                  className="bg-transparent text-xs font-mono font-bold text-slate-200 focus:outline-none"
+                <label className="inline-flex items-center gap-1.5 bg-[#0e0c1f] border border-slate-800 rounded-xl px-2.5 py-1.5">
+                  <span className="text-[10px] text-slate-500 uppercase">From</span>
+                  <input
+                    type="date"
+                    value={customStartDate}
+                    max={todayColombo}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setCustomStartDate(nextStart);
+                      if (nextStart && customEndDate && nextStart > customEndDate) {
+                        setCustomEndDate(nextStart);
+                      }
+                    }}
+                    className="bg-transparent text-white text-xs font-mono focus:outline-none [color-scheme:dark]"
+                  />
+                </label>
+
+                <span className="text-slate-500">→</span>
+
+                <label className="inline-flex items-center gap-1.5 bg-[#0e0c1f] border border-slate-800 rounded-xl px-2.5 py-1.5">
+                  <span className="text-[10px] text-slate-500 uppercase">To</span>
+                  <input
+                    type="date"
+                    value={customEndDate}
+                    max={todayColombo}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    className="bg-transparent text-white text-xs font-mono focus:outline-none [color-scheme:dark]"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  disabled={analyticsLoading || (!customStartDate && !customEndDate)}
+                  onClick={() => {
+                    const s = customStartDate || customEndDate || todayColombo;
+                    const e = customEndDate || customStartDate || todayColombo;
+                    setAnalyticsRange('custom');
+                    loadAnalytics('custom', s, e);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-mono font-bold transition-all disabled:opacity-50 ${
+                    analyticsRange === 'custom'
+                      ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30'
+                      : 'bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-cyan-300'
+                  }`}
                 >
-                  <option value="profit" className="bg-[#0e0c1f]">
-                    Sort: Net Profit
-                  </option>
-                  <option value="sales" className="bg-[#0e0c1f]">
-                    Sort: Total Sales
-                  </option>
-                  <option value="orders" className="bg-[#0e0c1f]">
-                    Sort: Orders Count
-                  </option>
-                  <option value="margin" className="bg-[#0e0c1f]">
-                    Sort: Margin %
-                  </option>
-                </select>
+                  Apply Date
+                </button>
+
+                {analyticsRange === 'custom' && (
+                  <button
+                    type="button"
+                    onClick={() => setAnalyticsRange('all')}
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white text-[11px] font-mono"
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => loadAnalytics(analyticsRange)}
-                disabled={analyticsLoading}
-                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-mono font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${analyticsLoading ? 'animate-spin' : ''}`} />
-                Refresh
-              </button>
+              {analyticsRange === 'custom' && (
+                <span className="px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono font-bold">
+                  {customStartDate === customEndDate
+                    ? `Date: ${customStartDate} (Colombo)`
+                    : `Range: ${customStartDate} → ${customEndDate} (Colombo)`}
+                </span>
+              )}
             </div>
           </div>
 

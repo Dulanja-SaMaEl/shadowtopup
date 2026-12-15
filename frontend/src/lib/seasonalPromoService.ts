@@ -1,6 +1,22 @@
 import { createClient } from '@supabase/supabase-js';
 
 export type SnowIntensity = 'light' | 'medium' | 'heavy';
+export type PromoBannerTheme = 'cyan' | 'purple' | 'emerald' | 'amber' | 'rose';
+export type PromoBannerIcon = 'thumbsup' | 'sparkles' | 'megaphone' | 'flame' | 'zap' | 'gift';
+
+export interface PromoSpotlightConfig {
+  enabled: boolean;
+  showHomepageCard: boolean;
+  showTopStrip: boolean;
+  theme: PromoBannerTheme;
+  icon: PromoBannerIcon;
+  badgeText: string;
+  highlightTag: string;
+  headline: string;
+  subtext: string;
+  ctaText: string;
+  ctaHref: string;
+}
 
 export interface SeasonalPromoConfig {
   snowfallEnabled: boolean;
@@ -16,8 +32,24 @@ export interface SeasonalPromoConfig {
   countdownEnabled: boolean;
   saleEndAt: string;
   autoHideOnExpiry: boolean;
+  promoBanner: PromoSpotlightConfig;
   updatedAt: string;
 }
+
+export const DEFAULT_PROMO_SPOTLIGHT: PromoSpotlightConfig = {
+  enabled: true,
+  showHomepageCard: true,
+  showTopStrip: false,
+  theme: 'cyan',
+  icon: 'thumbsup',
+  badgeText: 'NEW SERVICE · COMING SOON',
+  highlightTag: 'FREE FIRE LIKES',
+  headline: 'Free Fire Profile Likes Boost — Launching Soon on Shadow Store!',
+  subtext:
+    'Boost your Free Fire profile with fast, safe Player UID likes delivery. Zero password required — automated checkout with Shadow Wallet, Dialog eZ Cash & Visa/Mastercard.',
+  ctaText: 'Preview Free Fire Likes',
+  ctaHref: '/games/free-fire-likes',
+};
 
 export const DEFAULT_SEASONAL_PROMO: SeasonalPromoConfig = {
   snowfallEnabled: true,
@@ -34,6 +66,7 @@ export const DEFAULT_SEASONAL_PROMO: SeasonalPromoConfig = {
   countdownEnabled: true,
   saleEndAt: '2026-12-26T23:59:59+05:30',
   autoHideOnExpiry: false,
+  promoBanner: { ...DEFAULT_PROMO_SPOTLIGHT },
   updatedAt: new Date().toISOString(),
 };
 
@@ -48,14 +81,58 @@ function getSupabaseAdmin() {
   return null;
 }
 
-function sanitizeHref(raw: unknown): string {
-  if (typeof raw !== 'string') return DEFAULT_SEASONAL_PROMO.ctaHref;
+function sanitizeHref(raw: unknown, fallback: string = DEFAULT_SEASONAL_PROMO.ctaHref): string {
+  if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
   // Only allow safe internal app routes
   if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.includes('javascript:')) {
     return trimmed.slice(0, 120);
   }
-  return DEFAULT_SEASONAL_PROMO.ctaHref;
+  return fallback;
+}
+
+function sanitizeTheme(raw: unknown): PromoBannerTheme {
+  if (raw === 'cyan' || raw === 'purple' || raw === 'emerald' || raw === 'amber' || raw === 'rose') {
+    return raw;
+  }
+  return DEFAULT_PROMO_SPOTLIGHT.theme;
+}
+
+function sanitizeIcon(raw: unknown): PromoBannerIcon {
+  if (
+    raw === 'thumbsup' ||
+    raw === 'sparkles' ||
+    raw === 'megaphone' ||
+    raw === 'flame' ||
+    raw === 'zap' ||
+    raw === 'gift'
+  ) {
+    return raw;
+  }
+  return DEFAULT_PROMO_SPOTLIGHT.icon;
+}
+
+function normalizePromoBanner(raw: any): PromoSpotlightConfig {
+  return {
+    enabled:
+      typeof raw?.enabled === 'boolean' ? raw.enabled : DEFAULT_PROMO_SPOTLIGHT.enabled,
+    showHomepageCard:
+      typeof raw?.showHomepageCard === 'boolean'
+        ? raw.showHomepageCard
+        : DEFAULT_PROMO_SPOTLIGHT.showHomepageCard,
+    showTopStrip:
+      typeof raw?.showTopStrip === 'boolean'
+        ? raw.showTopStrip
+        : DEFAULT_PROMO_SPOTLIGHT.showTopStrip,
+    theme: sanitizeTheme(raw?.theme),
+    icon: sanitizeIcon(raw?.icon),
+    badgeText: sanitizeText(raw?.badgeText, DEFAULT_PROMO_SPOTLIGHT.badgeText, 40),
+    highlightTag: sanitizeText(raw?.highlightTag, DEFAULT_PROMO_SPOTLIGHT.highlightTag, 40),
+    headline: sanitizeText(raw?.headline, DEFAULT_PROMO_SPOTLIGHT.headline, 140),
+    subtext: sanitizeText(raw?.subtext, DEFAULT_PROMO_SPOTLIGHT.subtext, 280),
+    ctaText: sanitizeText(raw?.ctaText, DEFAULT_PROMO_SPOTLIGHT.ctaText, 40),
+    ctaHref: sanitizeHref(raw?.ctaHref, DEFAULT_PROMO_SPOTLIGHT.ctaHref),
+  };
 }
 
 function sanitizeIntensity(raw: unknown): SnowIntensity {
@@ -114,6 +191,7 @@ function normalizeConfig(val: any, updatedAt?: string): SeasonalPromoConfig {
       typeof val?.autoHideOnExpiry === 'boolean'
         ? val.autoHideOnExpiry
         : DEFAULT_SEASONAL_PROMO.autoHideOnExpiry,
+    promoBanner: normalizePromoBanner(val?.promoBanner),
     updatedAt: updatedAt || val?.updatedAt || new Date().toISOString(),
   };
 }
@@ -152,7 +230,16 @@ export async function updateSeasonalPromo(
 ): Promise<SeasonalPromoConfig> {
   const current = await getSeasonalPromo();
   const nowIso = new Date().toISOString();
-  const nextConfig = normalizeConfig({ ...current, ...updates }, nowIso);
+  const nextConfig = normalizeConfig(
+    {
+      ...current,
+      ...updates,
+      promoBanner: updates.promoBanner
+        ? { ...current.promoBanner, ...updates.promoBanner }
+        : current.promoBanner,
+    },
+    nowIso
+  );
 
   inMemorySeasonalPromo = nextConfig;
 
@@ -176,6 +263,7 @@ export async function updateSeasonalPromo(
             countdownEnabled: nextConfig.countdownEnabled,
             saleEndAt: nextConfig.saleEndAt,
             autoHideOnExpiry: nextConfig.autoHideOnExpiry,
+            promoBanner: nextConfig.promoBanner,
           },
           updated_at: nowIso,
         },
