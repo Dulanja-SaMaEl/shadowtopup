@@ -16,6 +16,12 @@ ALTER TABLE public.shell_accounts
 ALTER TABLE public.shell_accounts
   ADD COLUMN IF NOT EXISTS buying_base_price NUMERIC(12, 2) NOT NULL DEFAULT 3380.00;
 
+ALTER TABLE public.shell_accounts
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
+ALTER TABLE public.shell_accounts
+  ADD COLUMN IF NOT EXISTS notes TEXT;
+
 -- Ensure existing rows have clean positive defaults
 UPDATE public.shell_accounts
 SET
