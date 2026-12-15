@@ -24,6 +24,7 @@ import {
   Landmark,
   Snowflake,
   ThumbsUp,
+  KeyRound,
 } from 'lucide-react';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -141,6 +142,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { label: 'Pricing Rules', href: '/admin/pricing-rules', icon: Sliders },
         { label: 'Transactions', href: '/admin/transactions', icon: Receipt },
         { label: 'Shadow Wallet', href: '/admin/wallet', icon: Wallet },
+        { label: 'eZ Cash API', href: '/admin/ezcash-api', icon: KeyRound },
       ],
     },
   ];
