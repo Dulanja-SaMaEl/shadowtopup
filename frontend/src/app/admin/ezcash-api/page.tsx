@@ -25,7 +25,7 @@ import {
   Terminal,
   Database,
 } from 'lucide-react';
-import type { EzCashApiMerchant, EzCashApiReceipt } from '@/lib/ezcashPartnerStore';
+import type { EzCashApiMerchant, EzCashApiReceipt, EzCashSourceMode } from '@/lib/ezcashPartnerStore';
 
 interface AdminStats {
   totalMerchants: number;
@@ -44,6 +44,7 @@ export default function AdminEzCashApiPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [storageMode, setStorageMode] = useState<'sql' | 'fallback'>('sql');
+  const [siteEzCashNumber, setSiteEzCashNumber] = useState('0765604635');
   const [merchants, setMerchants] = useState<EzCashApiMerchant[]>([]);
   const [receipts, setReceipts] = useState<EzCashApiReceipt[]>([]);
   const [stats, setStats] = useState<AdminStats>({
@@ -63,6 +64,7 @@ export default function AdminEzCashApiPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newContact, setNewContact] = useState('');
+  const [newSourceMode, setNewSourceMode] = useState<EzCashSourceMode>('shared_site_feed');
   const [newNumber, setNewNumber] = useState('');
   const [newFee, setNewFee] = useState('2500');
   const [newDays, setNewDays] = useState('30');
@@ -104,6 +106,7 @@ export default function AdminEzCashApiPage() {
         setBanner({ type: 'error', text: data.message || 'Failed to load eZ Cash Partner API.' });
       } else {
         setStorageMode(data.storageMode || 'sql');
+        if (data.siteEzCashNumber) setSiteEzCashNumber(data.siteEzCashNumber);
         const mList = Array.isArray(data.merchants) ? data.merchants : [];
         setMerchants(mList);
         setReceipts(Array.isArray(data.receipts) ? data.receipts : []);
@@ -143,7 +146,8 @@ export default function AdminEzCashApiPage() {
           action: 'create_merchant',
           name: newName.trim(),
           ownerContact: newContact.trim() || null,
-          ezcashNumber: newNumber.trim() || null,
+          sourceMode: newSourceMode,
+          ezcashNumber: newSourceMode === 'shared_site_feed' ? siteEzCashNumber : newNumber.trim() || null,
           monthlyFeeLkr: Number(newFee) || 2500,
           durationDays: Number(newDays) || 30,
           notes: newNotes.trim() || null,
@@ -391,7 +395,7 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1.5">
-            Multi-tenant eZ Cash verification API for external Telegram bots &amp; shops. 100% isolated from Shadow Store&apos;s own 0765604635 receipts.
+            eZ Cash verification API for external Telegram bots &amp; shops. Supports direct connection to Shadow Store&apos;s <b className="text-cyan-300">{siteEzCashNumber}</b> live gateway (no SMS app needed, with cross-site double-claim lock) or separate client SIMs.
           </p>
         </div>
 
@@ -553,9 +557,20 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                         <span className="px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-200 text-[10px] font-mono font-bold">
                           LKR {Number(m.monthly_fee_lkr).toLocaleString()}/mo
                         </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border ${
+                            m.source_mode === 'shared_site_feed'
+                              ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                              : 'bg-slate-700/40 border-slate-600/40 text-slate-300'
+                          }`}
+                        >
+                          {m.source_mode === 'shared_site_feed'
+                            ? `Site Feed (${siteEzCashNumber})`
+                            : 'Own SIM (SMS App)'}
+                        </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-400">
-                        <span>eZ Cash SIM: <b className="text-cyan-300">{m.ezcash_number || 'Not set'}</b></span>
+                        <span>eZ Cash Number: <b className="text-cyan-300">{m.ezcash_number || siteEzCashNumber}</b></span>
                         <span>Contact: <b className="text-slate-200">{m.owner_contact || '—'}</b></span>
                         <span>
                           Expires:{' '}
@@ -564,9 +579,11 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                           </b>
                         </span>
                         <span>
-                          Phone Sync:{' '}
-                          <b className={m.last_sms_at ? 'text-emerald-400' : 'text-amber-300'}>
-                            {m.last_sms_at
+                          {m.source_mode === 'shared_site_feed' ? 'Live Gateway:' : 'Phone Sync:'}{' '}
+                          <b className={m.source_mode === 'shared_site_feed' || m.last_sms_at ? 'text-emerald-400' : 'text-amber-300'}>
+                            {m.source_mode === 'shared_site_feed'
+                              ? `Connected to ${siteEzCashNumber}`
+                              : m.last_sms_at
                               ? new Date(m.last_sms_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
                               : 'Waiting for 1st SMS'}
                           </b>
@@ -650,21 +667,35 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                       <code className="block text-[11px] font-mono text-white break-all">{m.api_key}</code>
                     </div>
 
-                    <div className="p-3.5 rounded-xl bg-[#080711] border border-purple-950/70 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-mono uppercase text-emerald-300 font-bold">
-                          2. Android SMS Forwarder Webhook URL
-                        </span>
-                        <button
-                          onClick={() => copyText(`wh-${m.id}`, webhookUrl)}
-                          className="text-[10px] font-mono text-cyan-300 hover:text-cyan-200 flex items-center gap-1"
-                        >
-                          {copiedKey === `wh-${m.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {copiedKey === `wh-${m.id}` ? 'Copied' : 'Copy'}
-                        </button>
+                    {m.source_mode === 'shared_site_feed' ? (
+                      <div className="p-3.5 rounded-xl bg-[#080711] border border-cyan-500/35 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono uppercase text-cyan-300 font-bold">
+                            2. Connected Live eZ Cash Number (No SMS App Needed)
+                          </span>
+                          <span className="text-[10px] font-mono text-emerald-400 font-bold">Cross-Site Lock ON</span>
+                        </div>
+                        <p className="text-[11px] font-mono text-slate-200">
+                          Directly uses Shadow Store&apos;s <b className="text-white">{siteEzCashNumber}</b> gateway. Claimed RNs are auto-locked across both this bot and shadowstorelk.com.
+                        </p>
                       </div>
-                      <code className="block text-[11px] font-mono text-slate-200 break-all">{webhookUrl}</code>
-                    </div>
+                    ) : (
+                      <div className="p-3.5 rounded-xl bg-[#080711] border border-purple-950/70 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono uppercase text-emerald-300 font-bold">
+                            2. Android SMS Forwarder Webhook URL
+                          </span>
+                          <button
+                            onClick={() => copyText(`wh-${m.id}`, webhookUrl)}
+                            className="text-[10px] font-mono text-cyan-300 hover:text-cyan-200 flex items-center gap-1"
+                          >
+                            {copiedKey === `wh-${m.id}` ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            {copiedKey === `wh-${m.id}` ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                        <code className="block text-[11px] font-mono text-slate-200 break-all">{webhookUrl}</code>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
@@ -672,18 +703,34 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                       <span>Synced: <b className="text-white">{m.total_ingested}</b></span>
                       <span>Verified: <b className="text-emerald-400">{m.total_verified}</b></span>
                     </div>
-                    <button
-                      disabled={isBusy}
-                      onClick={() =>
-                        runMerchantAction(m.id, {
-                          action: 'update_merchant',
-                          allowAnySender: !m.allow_any_sender,
-                        })
-                      }
-                      className="text-[10px] px-2.5 py-1 rounded-lg bg-[#080711] border border-white/10 hover:border-cyan-500/40 text-slate-300"
-                    >
-                      SMS Sender Filter: <b className={m.allow_any_sender ? 'text-amber-300' : 'text-emerald-300'}>{m.allow_any_sender ? 'Any Sender (Test)' : 'Strict eZCash/Dialog'}</b>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        disabled={isBusy}
+                        onClick={() =>
+                          runMerchantAction(m.id, {
+                            action: 'update_merchant',
+                            sourceMode: m.source_mode === 'shared_site_feed' ? 'sms_forwarder' : 'shared_site_feed',
+                          })
+                        }
+                        className="text-[10px] px-2.5 py-1 rounded-lg bg-[#080711] border border-cyan-500/30 hover:border-cyan-400 text-cyan-300"
+                      >
+                        Switch to {m.source_mode === 'shared_site_feed' ? 'Own SIM (SMS App)' : `Site Feed (${siteEzCashNumber})`}
+                      </button>
+                      {m.source_mode === 'sms_forwarder' && (
+                        <button
+                          disabled={isBusy}
+                          onClick={() =>
+                            runMerchantAction(m.id, {
+                              action: 'update_merchant',
+                              allowAnySender: !m.allow_any_sender,
+                            })
+                          }
+                          className="text-[10px] px-2.5 py-1 rounded-lg bg-[#080711] border border-white/10 hover:border-cyan-500/40 text-slate-300"
+                        >
+                          SMS Sender Filter: <b className={m.allow_any_sender ? 'text-amber-300' : 'text-emerald-300'}>{m.allow_any_sender ? 'Any Sender (Test)' : 'Strict eZCash/Dialog'}</b>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -952,33 +999,48 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
             </select>
           </div>
 
-          {/* Part 1: Android Free SMS Forwarder Setup */}
-          <div className="p-6 rounded-2xl bg-[#110e24] border border-emerald-500/30 space-y-4">
-            <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-emerald-400" /> Step 1: Free Android SMS Forwarder Setup (Client&apos;s Phone)
-            </h2>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Recommended 100% Free &amp; Open-Source Android Apps: <b>Incoming SMS to URL Forwarder</b> (GitHub: <code className="text-cyan-300">bogkonstantin/android_income_sms_gateway_webhook</code>) or <b>SMS-Forwarder</b> on Google Play (<code className="text-cyan-300">ronylicha/SMS-Forwarder</code>).
-            </p>
-            <div className="p-4 rounded-xl bg-[#080711] border border-white/[0.08] space-y-2 text-xs font-mono">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-emerald-300 font-bold">Webhook URL (Method: POST, JSON):</span>
-                <button
-                  onClick={() => copyText('doc-wh', activeWebhookUrl)}
-                  className="text-cyan-300 hover:text-cyan-200 flex items-center gap-1"
-                >
-                  {copiedKey === 'doc-wh' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiedKey === 'doc-wh' ? 'Copied' : 'Copy URL'}
-                </button>
-              </div>
-              <code className="block text-white break-all">{activeWebhookUrl}</code>
-              <div className="pt-2 text-slate-400 text-[11px] space-y-1">
-                <p>• Sender Filter: <b className="text-white">eZCash</b> (or leave `*` — our server auto-ignores non-eZ Cash &amp; outgoing SMS)</p>
-                <p>• JSON Template: <code className="text-amber-300">{`{"from":"%from%","text":"%text%","receivedStamp":%receivedStamp%}`}</code></p>
-                <p>• Disable Android Battery Optimization for the SMS app so it stays online 24/7.</p>
+          {/* Part 1: Connection Mode Overview */}
+          {(!selectedMerchant || selectedMerchant.source_mode === 'shared_site_feed') ? (
+            <div className="p-6 rounded-2xl bg-[#110e24] border border-emerald-500/35 space-y-3">
+              <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" /> Step 1: Connected Directly to Shadow Store eZ Cash ({siteEzCashNumber})
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                This API key is linked directly to Shadow Store&apos;s live <b className="text-white">{siteEzCashNumber}</b> eZ Cash verification feed. <b className="text-emerald-300">No Android SMS forwarder app is required.</b> Customers simply send eZ Cash to <code className="text-cyan-300">{siteEzCashNumber}</code> and enter their RN number in the Telegram bot.
+              </p>
+              <div className="p-3.5 rounded-xl bg-[#080711] border border-white/[0.08] text-[11px] font-mono text-slate-300 space-y-1">
+                <p>• <b className="text-emerald-300">Cross-Site Double-Claim Lock:</b> Every RN verified via this API is locked in <code className="text-amber-300">ezcash_transactions</code> so it can never be reused on shadowstorelk.com or another bot.</p>
+                <p>• <b className="text-cyan-300">Status Endpoint:</b> <code>GET {appOrigin}/api/v1/ezcash/status</code> (with <code>X-API-Key</code> header)</p>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-6 rounded-2xl bg-[#110e24] border border-emerald-500/30 space-y-4">
+              <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-emerald-400" /> Step 1: Free Android SMS Forwarder Setup (Client&apos;s Phone)
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Recommended 100% Free &amp; Open-Source Android Apps: <b>Incoming SMS to URL Forwarder</b> (GitHub: <code className="text-cyan-300">bogkonstantin/android_income_sms_gateway_webhook</code>) or <b>SMS-Forwarder</b> on Google Play (<code className="text-cyan-300">ronylicha/SMS-Forwarder</code>).
+              </p>
+              <div className="p-4 rounded-xl bg-[#080711] border border-white/[0.08] space-y-2 text-xs font-mono">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-emerald-300 font-bold">Webhook URL (Method: POST, JSON):</span>
+                  <button
+                    onClick={() => copyText('doc-wh', activeWebhookUrl)}
+                    className="text-cyan-300 hover:text-cyan-200 flex items-center gap-1"
+                  >
+                    {copiedKey === 'doc-wh' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedKey === 'doc-wh' ? 'Copied' : 'Copy URL'}
+                  </button>
+                </div>
+                <code className="block text-white break-all">{activeWebhookUrl}</code>
+                <div className="pt-2 text-slate-400 text-[11px] space-y-1">
+                  <p>• Sender Filter: <b className="text-white">eZCash</b> (or leave `*` — our server auto-ignores non-eZ Cash &amp; outgoing SMS)</p>
+                  <p>• JSON Template: <code className="text-amber-300">{`{"from":"%from%","text":"%text%","receivedStamp":%receivedStamp%}`}</code></p>
+                  <p>• Disable Android Battery Optimization for the SMS app so it stays online 24/7.</p>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Part 2: Telegram Bot Code */}
           <div className="p-6 rounded-2xl bg-[#110e24] border border-cyan-500/30 space-y-4">
@@ -1053,15 +1115,48 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                 />
               </div>
 
+              <div>
+                <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1.5">eZ Cash Number Source *</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewSourceMode('shared_site_feed')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      newSourceMode === 'shared_site_feed'
+                        ? 'bg-cyan-500/15 border-cyan-400 text-white'
+                        : 'bg-[#080711] border-purple-950/70 text-slate-400'
+                    }`}
+                  >
+                    <div className="font-bold text-[11px]">Our Site ({siteEzCashNumber})</div>
+                    <div className="text-[10px] text-cyan-300">No SMS app needed</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewSourceMode('sms_forwarder')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      newSourceMode === 'sms_forwarder'
+                        ? 'bg-amber-500/15 border-amber-400 text-white'
+                        : 'bg-[#080711] border-purple-950/70 text-slate-400'
+                    }`}
+                  >
+                    <div className="font-bold text-[11px]">Separate Client SIM</div>
+                    <div className="text-[10px] text-amber-300">Via Android SMS app</div>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1">Client&apos;s eZ Cash Number</label>
+                  <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                    {newSourceMode === 'shared_site_feed' ? 'Connected eZ Cash Number' : "Client's eZ Cash Number"}
+                  </label>
                   <input
                     type="text"
-                    value={newNumber}
+                    disabled={newSourceMode === 'shared_site_feed'}
+                    value={newSourceMode === 'shared_site_feed' ? siteEzCashNumber : newNumber}
                     onChange={(e) => setNewNumber(e.target.value)}
                     placeholder="0771234567"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#080711] border border-purple-950/70 font-mono text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#080711] border border-purple-950/70 font-mono text-white disabled:opacity-70"
                   />
                 </div>
                 <div>

@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { normalizeTrxId } from './ezcashSmsParser';
+import { verifyEZCashTransaction } from './ezcashService';
+
+export type EzCashSourceMode = 'shared_site_feed' | 'sms_forwarder';
+
+export const SITE_EZCASH_NUMBER = process.env.NEXT_PUBLIC_EZCASH_NUMBER || '0765604635';
 
 export interface EzCashApiMerchant {
   id: string;
@@ -10,6 +15,7 @@ export interface EzCashApiMerchant {
   api_key: string;
   ingest_token: string;
   is_active: boolean;
+  source_mode: EzCashSourceMode;
   allow_any_sender: boolean;
   monthly_fee_lkr: number;
   expires_at: string | null;
@@ -78,6 +84,32 @@ function isMissingTableError(err: any): boolean {
   );
 }
 
+function isMissingColumnError(err: any): boolean {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '').toLowerCase();
+  return code === '42703' || code === 'PGRST204' || (msg.includes('source_mode') && msg.includes('column'));
+}
+
+function normalizeMerchant(row: any): EzCashApiMerchant {
+  const rawMode = row?.source_mode;
+  const cleanNum = String(row?.ezcash_number || '').replace(/\D/g, '');
+  const siteNum = SITE_EZCASH_NUMBER.replace(/\D/g, '');
+  const inferredMode: EzCashSourceMode =
+    rawMode === 'sms_forwarder'
+      ? 'sms_forwarder'
+      : rawMode === 'shared_site_feed'
+      ? 'shared_site_feed'
+      : !cleanNum || cleanNum.endsWith(siteNum.slice(-9))
+      ? 'shared_site_feed'
+      : 'sms_forwarder';
+
+  return {
+    ...row,
+    source_mode: inferredMode,
+    ezcash_number: row?.ezcash_number || (inferredMode === 'shared_site_feed' ? SITE_EZCASH_NUMBER : null),
+  } as EzCashApiMerchant;
+}
+
 export function generateMerchantApiKey(): string {
   return `ezk_live_${crypto.randomBytes(20).toString('hex')}`;
 }
@@ -127,15 +159,15 @@ export async function listEzCashMerchants(): Promise<{ merchants: EzCashApiMerch
       .select('*')
       .order('created_at', { ascending: false });
     if (!error && data) {
-      return { merchants: data as EzCashApiMerchant[], storageMode: 'sql' };
+      return { merchants: data.map(normalizeMerchant), storageMode: 'sql' };
     }
     if (error && !isMissingTableError(error)) {
       console.error('[EzCashPartner] listMerchants error:', error.message);
     }
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb;
-  return { merchants: fb, storageMode: 'fallback' };
+  inMemoryMerchants = fb.map(normalizeMerchant);
+  return { merchants: inMemoryMerchants, storageMode: 'fallback' };
 }
 
 export async function getMerchantById(id: string): Promise<EzCashApiMerchant | null> {
@@ -146,12 +178,12 @@ export async function getMerchantById(id: string): Promise<EzCashApiMerchant | n
       .select('*')
       .eq('id', id)
       .maybeSingle();
-    if (!error) return (data as EzCashApiMerchant) || null;
+    if (!error) return data ? normalizeMerchant(data) : null;
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb;
-  return fb.find((m) => m.id === id) || null;
+  inMemoryMerchants = fb.map(normalizeMerchant);
+  return inMemoryMerchants.find((m) => m.id === id) || null;
 }
 
 export async function getMerchantByApiKey(apiKey: string): Promise<EzCashApiMerchant | null> {
@@ -164,12 +196,12 @@ export async function getMerchantByApiKey(apiKey: string): Promise<EzCashApiMerc
       .select('*')
       .eq('api_key', clean)
       .maybeSingle();
-    if (!error) return (data as EzCashApiMerchant) || null;
+    if (!error) return data ? normalizeMerchant(data) : null;
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb;
-  return fb.find((m) => m.api_key === clean) || null;
+  inMemoryMerchants = fb.map(normalizeMerchant);
+  return inMemoryMerchants.find((m) => m.api_key === clean) || null;
 }
 
 export async function getMerchantByIngestToken(token: string): Promise<EzCashApiMerchant | null> {
@@ -182,32 +214,42 @@ export async function getMerchantByIngestToken(token: string): Promise<EzCashApi
       .select('*')
       .eq('ingest_token', clean)
       .maybeSingle();
-    if (!error) return (data as EzCashApiMerchant) || null;
+    if (!error) return data ? normalizeMerchant(data) : null;
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb;
-  return fb.find((m) => m.ingest_token === clean) || null;
+  inMemoryMerchants = fb.map(normalizeMerchant);
+  return inMemoryMerchants.find((m) => m.ingest_token === clean) || null;
 }
 
 export async function createEzCashMerchant(input: {
   name: string;
   ownerContact?: string | null;
   ezcashNumber?: string | null;
+  sourceMode?: EzCashSourceMode;
   monthlyFeeLkr?: number;
   expiresAt?: string | null;
   allowAnySender?: boolean;
   notes?: string | null;
 }): Promise<EzCashApiMerchant> {
   const nowIso = new Date().toISOString();
+  const mode: EzCashSourceMode = input.sourceMode === 'sms_forwarder' ? 'sms_forwarder' : 'shared_site_feed';
+  const effectiveNumber =
+    mode === 'shared_site_feed'
+      ? SITE_EZCASH_NUMBER
+      : input.ezcashNumber
+      ? input.ezcashNumber.trim().slice(0, 24)
+      : null;
+
   const record: EzCashApiMerchant = {
     id: crypto.randomUUID(),
     name: input.name.trim().slice(0, 100),
     owner_contact: input.ownerContact ? input.ownerContact.trim().slice(0, 120) : null,
-    ezcash_number: input.ezcashNumber ? input.ezcashNumber.trim().slice(0, 24) : null,
+    ezcash_number: effectiveNumber,
     api_key: generateMerchantApiKey(),
     ingest_token: generateMerchantIngestToken(),
     is_active: true,
+    source_mode: mode,
     allow_any_sender: Boolean(input.allowAnySender),
     monthly_fee_lkr: Math.max(0, Number(input.monthlyFeeLkr ?? 2500)),
     expires_at: input.expiresAt || null,
@@ -223,7 +265,13 @@ export async function createEzCashMerchant(input: {
   const supabase = getAdminSupabase();
   if (supabase) {
     const { data, error } = await supabase.from('ezcash_api_merchants').insert([record]).select().single();
-    if (!error && data) return data as EzCashApiMerchant;
+    if (!error && data) return normalizeMerchant(data);
+    if (error && isMissingColumnError(error)) {
+      // Retry without source_mode column if SQL migration hasn't been upgraded yet
+      const { source_mode: _omit, ...withoutMode } = record;
+      const retry = await supabase.from('ezcash_api_merchants').insert([withoutMode]).select().single();
+      if (!retry.error && retry.data) return normalizeMerchant({ ...retry.data, source_mode: mode });
+    }
     if (error && !isMissingTableError(error)) {
       throw new Error(error.message);
     }
@@ -240,7 +288,11 @@ export async function updateEzCashMerchant(
   id: string,
   updates: Partial<EzCashApiMerchant>
 ): Promise<EzCashApiMerchant | null> {
-  const patch = { ...updates, updated_at: new Date().toISOString() };
+  const patch: Record<string, any> = { ...updates, updated_at: new Date().toISOString() };
+  if (patch.source_mode === 'shared_site_feed' && !patch.ezcash_number) {
+    patch.ezcash_number = SITE_EZCASH_NUMBER;
+  }
+
   const supabase = getAdminSupabase();
   if (supabase) {
     const { data, error } = await supabase
@@ -249,7 +301,17 @@ export async function updateEzCashMerchant(
       .eq('id', id)
       .select()
       .maybeSingle();
-    if (!error && data) return data as EzCashApiMerchant;
+    if (!error && data) return normalizeMerchant(data);
+    if (error && isMissingColumnError(error)) {
+      const { source_mode: _omit, ...withoutMode } = patch;
+      const retry = await supabase
+        .from('ezcash_api_merchants')
+        .update(withoutMode)
+        .eq('id', id)
+        .select()
+        .maybeSingle();
+      if (!retry.error && retry.data) return normalizeMerchant({ ...retry.data, source_mode: updates.source_mode });
+    }
     if (error && !isMissingTableError(error)) {
       console.error('[EzCashPartner] updateMerchant error:', error.message);
       return null;
@@ -260,7 +322,7 @@ export async function updateEzCashMerchant(
   let updated: EzCashApiMerchant | null = null;
   const next = fb.map((m) => {
     if (m.id === id) {
-      updated = { ...m, ...patch };
+      updated = normalizeMerchant({ ...m, ...patch });
       return updated;
     }
     return m;
@@ -324,9 +386,12 @@ export async function ingestEzCashReceipt(input: {
   smsSender: string | null;
   rawMessage: string;
   receivedAtIso: string;
+  initialStatus?: 'unclaimed' | 'claimed';
+  claimedByRef?: string | null;
 }): Promise<{ created: boolean; duplicate: boolean; receipt: EzCashApiReceipt }> {
   const cleanTrx = normalizeTrxId(input.trxId);
   const nowIso = new Date().toISOString();
+  const initialStatus = input.initialStatus === 'claimed' ? 'claimed' : 'unclaimed';
 
   const record: EzCashApiReceipt = {
     id: crypto.randomUUID(),
@@ -337,15 +402,14 @@ export async function ingestEzCashReceipt(input: {
     sms_sender: input.smsSender || null,
     raw_message: input.rawMessage.slice(0, 600),
     sms_received_at: input.receivedAtIso || nowIso,
-    status: 'unclaimed',
-    claimed_at: null,
-    claimed_by_ref: null,
+    status: initialStatus,
+    claimed_at: initialStatus === 'claimed' ? nowIso : null,
+    claimed_by_ref: initialStatus === 'claimed' ? input.claimedByRef || null : null,
     created_at: nowIso,
   };
 
   const supabase = getAdminSupabase();
   if (supabase) {
-    // Check duplicate first so we never overwrite an already-claimed receipt
     const { data: existing, error: selErr } = await supabase
       .from('ezcash_api_receipts')
       .select('*')
@@ -373,7 +437,6 @@ export async function ingestEzCashReceipt(input: {
         return { created: true, duplicate: false, receipt: inserted as EzCashApiReceipt };
       }
 
-      // Unique constraint race
       if (insErr?.code === '23505') {
         const { data: dupRow } = await supabase
           .from('ezcash_api_receipts')
@@ -392,7 +455,6 @@ export async function ingestEzCashReceipt(input: {
     }
   }
 
-  // Fallback mode
   const fb = await readFallback(supabase, 'ezcash_partner_receipts_store', inMemoryReceipts);
   const existing = fb.find((r) => r.merchant_id === input.merchant.id && r.trx_id === cleanTrx);
   if (existing) {
@@ -410,8 +472,94 @@ export async function ingestEzCashReceipt(input: {
 }
 
 /**
+ * Checks whether an RN was ALREADY used anywhere on Shadow Store's shared 0765604635 number
+ * (Diamond Orders, Shadow Wallet Deposits, FF Likes, or ezcash_transactions).
+ */
+async function isTrxUsedOnShadowStoreSite(
+  supabase: SupabaseClient | null,
+  cleanTrx: string
+): Promise<{ used: boolean; source?: string }> {
+  if (!supabase) return { used: false };
+
+  // 1. Check dedicated ezcash_transactions table (UNIQUE trx_id)
+  try {
+    const { data: ezTx } = await supabase
+      .from('ezcash_transactions')
+      .select('id, purpose')
+      .ilike('trx_id', cleanTrx)
+      .limit(1);
+    if (ezTx && ezTx.length > 0) {
+      return { used: true, source: ezTx[0].purpose || 'ezcash_transactions' };
+    }
+  } catch {}
+
+  // 2. Check Diamond orders & Wallet transactions
+  const [ordRes, walRes] = await Promise.all([
+    supabase.from('orders').select('id').ilike('admin_note', `%${cleanTrx}%`).limit(1),
+    supabase.from('wallet_transactions').select('id').ilike('description', `%${cleanTrx}%`).limit(1),
+  ]);
+
+  if (ordRes.data && ordRes.data.length > 0) return { used: true, source: 'orders' };
+  if (walRes.data && walRes.data.length > 0) return { used: true, source: 'wallet_transactions' };
+
+  // 3. Check Free Fire Likes orders if table exists
+  try {
+    const { data: likeOrd } = await supabase
+      .from('like_orders')
+      .select('id')
+      .ilike('payment_tx_id', cleanTrx)
+      .limit(1);
+    if (likeOrd && likeOrd.length > 0) return { used: true, source: 'like_orders' };
+  } catch {}
+
+  return { used: false };
+}
+
+/**
+ * Records a claimed shared-feed RN into public.ezcash_transactions (UNIQUE trx_id)
+ * so Shadow Store website checkout & wallet deposits can NEVER reuse the same RN!
+ */
+async function lockTrxInSiteEzCashTable(
+  supabase: SupabaseClient | null,
+  params: {
+    trxId: string;
+    amount: number;
+    sender: string | null;
+    merchant: EzCashApiMerchant;
+    reference: string | null;
+  }
+): Promise<{ ok: boolean; duplicate: boolean }> {
+  if (!supabase) return { ok: true, duplicate: false };
+  try {
+    const { error } = await supabase.from('ezcash_transactions').insert([
+      {
+        user_id: null,
+        trx_id: params.trxId,
+        amount: params.amount,
+        sender_number: params.sender || null,
+        verified_at: new Date().toISOString(),
+        purpose: `partner_api:${params.merchant.name}`,
+        raw_payload: {
+          merchant_id: params.merchant.id,
+          merchant_name: params.merchant.name,
+          reference: params.reference,
+        },
+      },
+    ]);
+    if (!error) return { ok: true, duplicate: false };
+    if (error.code === '23505') return { ok: false, duplicate: true };
+    // Don't crash if ezcash_transactions table doesn't exist yet
+    return { ok: true, duplicate: false };
+  } catch {
+    return { ok: true, duplicate: false };
+  }
+}
+
+/**
  * Verifies & atomically claims a Transaction ID (RN) for a specific merchant.
- * Uses conditional SQL UPDATE (WHERE status = 'unclaimed') to prevent double-spend race conditions!
+ * - If merchant.source_mode === 'shared_site_feed': verifies against Shadow Store's live 0765604635
+ *   eZ Cash gateway (verifyEZCashTransaction) with cross-system replay protection!
+ * - If merchant.source_mode === 'sms_forwarder': verifies against that merchant's own Android SMS receipts.
  */
 export async function verifyAndClaimEzCashReceipt(input: {
   merchant: EzCashApiMerchant;
@@ -429,7 +577,9 @@ export async function verifyAndClaimEzCashReceipt(input: {
     };
   }
 
-  const lockKey = `${input.merchant.id}:${cleanTrx}`;
+  const isSharedFeed = input.merchant.source_mode === 'shared_site_feed';
+  const lockKey = isSharedFeed ? `SHARED:${cleanTrx}` : `${input.merchant.id}:${cleanTrx}`;
+
   if (!input.dryRun) {
     if (inFlightClaims.has(lockKey)) {
       return {
@@ -442,9 +592,14 @@ export async function verifyAndClaimEzCashReceipt(input: {
   }
 
   const nowIso = new Date().toISOString();
+  const refClean = input.reference ? String(input.reference).trim().slice(0, 120) : null;
   const supabase = getAdminSupabase();
 
   try {
+    // 1. Check local ezcash_api_receipts first (works for both modes + handles simulated or previously cached RNs)
+    let localRow: EzCashApiReceipt | null = null;
+    let usingSql = false;
+
     if (supabase) {
       const { data: row, error: selErr } = await supabase
         .from('ezcash_api_receipts')
@@ -454,69 +609,91 @@ export async function verifyAndClaimEzCashReceipt(input: {
         .maybeSingle();
 
       if (!selErr) {
-        if (!row) {
-          return {
-            success: false,
-            status: 'not_found',
-            message:
-              'Transaction ID not found. If the customer just paid, please wait 15–30 seconds for the SMS to sync and try again.',
-          };
-        }
+        usingSql = true;
+        localRow = (row as EzCashApiReceipt) || null;
+      } else if (!isMissingTableError(selErr)) {
+        return { success: false, status: 'error', message: selErr.message };
+      }
+    }
 
-        const receipt = row as EzCashApiReceipt;
-        if (receipt.status === 'claimed') {
+    if (!usingSql) {
+      const fb = await readFallback(supabase, 'ezcash_partner_receipts_store', inMemoryReceipts);
+      inMemoryReceipts = fb;
+      localRow = fb.find((r) => r.merchant_id === input.merchant.id && r.trx_id === cleanTrx) || null;
+    }
+
+    // If found locally in ezcash_api_receipts, process locally
+    if (localRow) {
+      if (localRow.status === 'claimed') {
+        return {
+          success: false,
+          status: 'already_used',
+          message: 'This transaction ID has already been verified and claimed.',
+          amount: Number(localRow.amount),
+          claimed_at: localRow.claimed_at,
+        };
+      }
+      if (localRow.status === 'revoked') {
+        return {
+          success: false,
+          status: 'revoked',
+          message: 'This transaction ID was revoked by the administrator.',
+        };
+      }
+
+      const paidAmount = Number(localRow.amount);
+      if (
+        input.expectedAmount !== undefined &&
+        input.expectedAmount !== null &&
+        Number(input.expectedAmount) > 0 &&
+        paidAmount < Number(input.expectedAmount)
+      ) {
+        return {
+          success: false,
+          status: 'amount_mismatch',
+          message: `Insufficient amount: received LKR ${paidAmount.toFixed(2)}, expected at least LKR ${Number(input.expectedAmount).toFixed(2)}.`,
+          amount: paidAmount,
+          expected_amount: Number(input.expectedAmount),
+        };
+      }
+
+      if (input.dryRun) {
+        return {
+          success: true,
+          status: 'success',
+          message: 'Transaction found and available (dry_run mode — not claimed).',
+          transaction: {
+            trx_id: localRow.trx_id,
+            amount: paidAmount,
+            currency: 'LKR',
+            sender: localRow.sender_phone,
+            provider: 'Dialog eZ Cash',
+            sms_received_at: localRow.sms_received_at,
+            verified_at: nowIso,
+            reference: refClean,
+          },
+        };
+      }
+
+      // If shared_site_feed, also lock in Shadow Store's ezcash_transactions table
+      if (isSharedFeed) {
+        const siteLock = await lockTrxInSiteEzCashTable(supabase, {
+          trxId: cleanTrx,
+          amount: paidAmount,
+          sender: localRow.sender_phone,
+          merchant: input.merchant,
+          reference: refClean,
+        });
+        if (siteLock.duplicate) {
           return {
             success: false,
             status: 'already_used',
-            message: 'This transaction ID has already been verified and claimed.',
-            amount: Number(receipt.amount),
-            claimed_at: receipt.claimed_at,
+            message: 'This transaction ID has already been claimed on Shadow Store.',
           };
         }
-        if (receipt.status === 'revoked') {
-          return {
-            success: false,
-            status: 'revoked',
-            message: 'This transaction ID was revoked by the administrator.',
-          };
-        }
+      }
 
-        const paidAmount = Number(receipt.amount);
-        if (
-          input.expectedAmount !== undefined &&
-          input.expectedAmount !== null &&
-          Number(input.expectedAmount) > 0 &&
-          paidAmount < Number(input.expectedAmount)
-        ) {
-          return {
-            success: false,
-            status: 'amount_mismatch',
-            message: `Insufficient amount: received LKR ${paidAmount.toFixed(2)}, expected at least LKR ${Number(input.expectedAmount).toFixed(2)}.`,
-            amount: paidAmount,
-            expected_amount: Number(input.expectedAmount),
-          };
-        }
-
-        if (input.dryRun) {
-          return {
-            success: true,
-            status: 'success',
-            message: 'Transaction found and available (dry_run mode — not claimed).',
-            transaction: {
-              trx_id: receipt.trx_id,
-              amount: paidAmount,
-              currency: 'LKR',
-              sender: receipt.sender_phone,
-              provider: 'Dialog eZ Cash',
-              sms_received_at: receipt.sms_received_at,
-              verified_at: nowIso,
-              reference: input.reference ? String(input.reference).slice(0, 120) : null,
-            },
-          };
-        }
-
-        // ATOMIC CLAIM LOCK: only succeeds if row is STILL unclaimed!
-        const refClean = input.reference ? String(input.reference).trim().slice(0, 120) : null;
+      if (usingSql && supabase) {
         const { data: claimedRows, error: updErr } = await supabase
           .from('ezcash_api_receipts')
           .update({
@@ -524,7 +701,7 @@ export async function verifyAndClaimEzCashReceipt(input: {
             claimed_at: nowIso,
             claimed_by_ref: refClean,
           })
-          .eq('id', receipt.id)
+          .eq('id', localRow.id)
           .eq('status', 'unclaimed')
           .select();
 
@@ -535,36 +712,39 @@ export async function verifyAndClaimEzCashReceipt(input: {
             message: 'This transaction ID has already been claimed by another request.',
           };
         }
-
-        await updateEzCashMerchant(input.merchant.id, {
-          total_verified: (input.merchant.total_verified || 0) + 1,
-          last_verify_at: nowIso,
-        });
-
-        return {
-          success: true,
-          status: 'success',
-          message: 'eZ Cash transaction verified and claimed successfully.',
-          transaction: {
-            trx_id: receipt.trx_id,
-            amount: paidAmount,
-            currency: 'LKR',
-            sender: receipt.sender_phone,
-            provider: 'Dialog eZ Cash',
-            sms_received_at: receipt.sms_received_at,
-            verified_at: nowIso,
-            reference: refClean,
-          },
-        };
-      } else if (!isMissingTableError(selErr)) {
-        return { success: false, status: 'error', message: selErr.message };
+      } else {
+        const fb = await readFallback(supabase, 'ezcash_partner_receipts_store', inMemoryReceipts);
+        const next = fb.map((r) =>
+          r.id === localRow!.id ? { ...r, status: 'claimed' as const, claimed_at: nowIso, claimed_by_ref: refClean } : r
+        );
+        inMemoryReceipts = next;
+        await writeFallback(supabase, 'ezcash_partner_receipts_store', next);
       }
+
+      await updateEzCashMerchant(input.merchant.id, {
+        total_verified: (input.merchant.total_verified || 0) + 1,
+        last_verify_at: nowIso,
+      });
+
+      return {
+        success: true,
+        status: 'success',
+        message: 'eZ Cash transaction verified and claimed successfully.',
+        transaction: {
+          trx_id: localRow.trx_id,
+          amount: paidAmount,
+          currency: 'LKR',
+          sender: localRow.sender_phone,
+          provider: 'Dialog eZ Cash',
+          sms_received_at: localRow.sms_received_at,
+          verified_at: nowIso,
+          reference: refClean,
+        },
+      };
     }
 
-    // Fallback storage path
-    const fb = await readFallback(supabase, 'ezcash_partner_receipts_store', inMemoryReceipts);
-    const idx = fb.findIndex((r) => r.merchant_id === input.merchant.id && r.trx_id === cleanTrx);
-    if (idx === -1) {
+    // 2. Not found locally: if sms_forwarder mode, return not_found immediately
+    if (!isSharedFeed) {
       return {
         success: false,
         status: 'not_found',
@@ -573,27 +753,64 @@ export async function verifyAndClaimEzCashReceipt(input: {
       };
     }
 
-    const receipt = fb[idx];
-    if (receipt.status === 'claimed') {
+    // 3. SHARED SITE FEED MODE (Connected to Shadow Store's own 0765604635 eZ Cash Gateway!)
+    // 3a. Cross-system replay check across Shadow Store website & all other shared-feed clients
+    const siteCheck = await isTrxUsedOnShadowStoreSite(supabase, cleanTrx);
+    if (siteCheck.used) {
       return {
         success: false,
         status: 'already_used',
-        message: 'This transaction ID has already been verified and claimed.',
-        amount: Number(receipt.amount),
-        claimed_at: receipt.claimed_at,
+        message: 'This eZ Cash transaction ID has already been claimed.',
       };
     }
-    if (receipt.status === 'revoked') {
-      return { success: false, status: 'revoked', message: 'This transaction ID was revoked.' };
+
+    // 3b. Query Shadow Store's live 0765604635 eZ Cash verification service
+    const liveVerify = await verifyEZCashTransaction(cleanTrx);
+    if (!liveVerify.success || !liveVerify.transaction) {
+      return {
+        success: false,
+        status: liveVerify.status === 'already_used' ? 'already_used' : liveVerify.status === 'not_found' ? 'not_found' : 'error',
+        message: liveVerify.message,
+      };
     }
 
-    const paidAmount = Number(receipt.amount);
+    const paidAmount = Math.round(Number(liveVerify.transaction.amount || 0) * 100) / 100;
+    const senderPhone = liveVerify.transaction.sender || null;
+    const smsTimeIso = liveVerify.transaction.timestamp
+      ? new Date(
+          liveVerify.transaction.timestamp < 10_000_000_000
+            ? liveVerify.transaction.timestamp * 1000
+            : liveVerify.transaction.timestamp
+        ).toISOString()
+      : nowIso;
+
+    if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+      return {
+        success: false,
+        status: 'error',
+        message: 'Verified transaction returned an invalid LKR amount.',
+      };
+    }
+
+    // 3c. If expected_amount is not met OR dryRun is true:
+    // Save locally as 'unclaimed' so the verified receipt isn't lost on retry (since upstream marks RNs used once checked!)
     if (
       input.expectedAmount !== undefined &&
       input.expectedAmount !== null &&
       Number(input.expectedAmount) > 0 &&
       paidAmount < Number(input.expectedAmount)
     ) {
+      await ingestEzCashReceipt({
+        merchant: input.merchant,
+        trxId: cleanTrx,
+        amount: paidAmount,
+        senderPhone,
+        smsSender: `Site Feed (${SITE_EZCASH_NUMBER})`,
+        rawMessage: `Live verified via ${SITE_EZCASH_NUMBER}: LKR ${paidAmount.toFixed(2)} from ${senderPhone || 'eZ Cash'} (RN: ${cleanTrx})`,
+        receivedAtIso: smsTimeIso,
+        initialStatus: 'unclaimed',
+      });
+
       return {
         success: false,
         status: 'amount_mismatch',
@@ -603,31 +820,81 @@ export async function verifyAndClaimEzCashReceipt(input: {
       };
     }
 
-    const refClean = input.reference ? String(input.reference).trim().slice(0, 120) : null;
-    if (!input.dryRun) {
-      const next = [...fb];
-      next[idx] = { ...receipt, status: 'claimed', claimed_at: nowIso, claimed_by_ref: refClean };
-      inMemoryReceipts = next;
-      await writeFallback(supabase, 'ezcash_partner_receipts_store', next);
-      await updateEzCashMerchant(input.merchant.id, {
-        total_verified: (input.merchant.total_verified || 0) + 1,
-        last_verify_at: nowIso,
+    if (input.dryRun) {
+      await ingestEzCashReceipt({
+        merchant: input.merchant,
+        trxId: cleanTrx,
+        amount: paidAmount,
+        senderPhone,
+        smsSender: `Site Feed (${SITE_EZCASH_NUMBER})`,
+        rawMessage: `Live verified (dry_run) via ${SITE_EZCASH_NUMBER}: LKR ${paidAmount.toFixed(2)} from ${senderPhone || 'eZ Cash'} (RN: ${cleanTrx})`,
+        receivedAtIso: smsTimeIso,
+        initialStatus: 'unclaimed',
       });
+
+      return {
+        success: true,
+        status: 'success',
+        message: 'Transaction verified and cached (dry_run mode — not claimed yet).',
+        transaction: {
+          trx_id: cleanTrx,
+          amount: paidAmount,
+          currency: 'LKR',
+          sender: senderPhone,
+          provider: liveVerify.transaction.provider || 'Dialog eZ Cash',
+          sms_received_at: smsTimeIso,
+          verified_at: nowIso,
+          reference: refClean,
+        },
+      };
     }
+
+    // 3d. Lock in Shadow Store's ezcash_transactions table FIRST (PostgreSQL UNIQUE(trx_id) atomic lock!)
+    const siteLock = await lockTrxInSiteEzCashTable(supabase, {
+      trxId: cleanTrx,
+      amount: paidAmount,
+      sender: senderPhone,
+      merchant: input.merchant,
+      reference: refClean,
+    });
+
+    if (siteLock.duplicate) {
+      return {
+        success: false,
+        status: 'already_used',
+        message: 'This eZ Cash transaction ID has already been claimed.',
+      };
+    }
+
+    // 3e. Store claimed audit receipt in ezcash_api_receipts & update merchant metrics
+    await ingestEzCashReceipt({
+      merchant: input.merchant,
+      trxId: cleanTrx,
+      amount: paidAmount,
+      senderPhone,
+      smsSender: `Site Feed (${SITE_EZCASH_NUMBER})`,
+      rawMessage: `Live verified via ${SITE_EZCASH_NUMBER}: LKR ${paidAmount.toFixed(2)} from ${senderPhone || 'eZ Cash'} (RN: ${cleanTrx})`,
+      receivedAtIso: smsTimeIso,
+      initialStatus: 'claimed',
+      claimedByRef: refClean,
+    });
+
+    await updateEzCashMerchant(input.merchant.id, {
+      total_verified: (input.merchant.total_verified || 0) + 1,
+      last_verify_at: nowIso,
+    });
 
     return {
       success: true,
       status: 'success',
-      message: input.dryRun
-        ? 'Transaction found and available (dry_run mode — not claimed).'
-        : 'eZ Cash transaction verified and claimed successfully.',
+      message: 'eZ Cash transaction verified and claimed successfully.',
       transaction: {
-        trx_id: receipt.trx_id,
+        trx_id: cleanTrx,
         amount: paidAmount,
         currency: 'LKR',
-        sender: receipt.sender_phone,
-        provider: 'Dialog eZ Cash',
-        sms_received_at: receipt.sms_received_at,
+        sender: senderPhone,
+        provider: liveVerify.transaction.provider || 'Dialog eZ Cash',
+        sms_received_at: smsTimeIso,
         verified_at: nowIso,
         reference: refClean,
       },

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS public.ezcash_api_merchants (
   api_key TEXT NOT NULL UNIQUE,
   ingest_token TEXT NOT NULL UNIQUE,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  source_mode TEXT NOT NULL DEFAULT 'shared_site_feed' CHECK (source_mode IN ('shared_site_feed', 'sms_forwarder')),
   allow_any_sender BOOLEAN NOT NULL DEFAULT FALSE,
   monthly_fee_lkr NUMERIC(12, 2) NOT NULL DEFAULT 2500,
   expires_at TIMESTAMPTZ,
@@ -71,3 +72,7 @@ CREATE POLICY "service_role_all_ezcash_api_receipts"
   TO service_role
   USING (TRUE)
   WITH CHECK (TRUE);
+
+-- Safe upgrade if migration 009 was already run before source_mode was added
+ALTER TABLE public.ezcash_api_merchants
+  ADD COLUMN IF NOT EXISTS source_mode TEXT NOT NULL DEFAULT 'shared_site_feed';

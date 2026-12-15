@@ -41,6 +41,7 @@ export async function GET(request: NextRequest) {
         merchant: {
           name: merchant.name,
           ezcash_number: merchant.ezcash_number,
+          source_mode: merchant.source_mode,
           is_active: merchant.is_active && !expired,
           expired,
           expires_at: merchant.expires_at,

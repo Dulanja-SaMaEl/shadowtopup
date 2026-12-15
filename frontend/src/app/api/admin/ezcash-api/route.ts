@@ -3,6 +3,7 @@ import { requireAdmin } from '@/lib/authGuard';
 import {
   createEzCashMerchant,
   deleteEzCashMerchant,
+  EzCashSourceMode,
   generateMerchantApiKey,
   generateMerchantIngestToken,
   getMerchantById,
@@ -10,6 +11,7 @@ import {
   isMerchantExpired,
   listEzCashMerchants,
   listEzCashReceipts,
+  SITE_EZCASH_NUMBER,
   updateEzCashMerchant,
   updateEzCashReceiptStatus,
   verifyAndClaimEzCashReceipt,
@@ -39,6 +41,7 @@ export async function GET() {
       {
         success: true,
         storageMode,
+        siteEzCashNumber: SITE_EZCASH_NUMBER,
         merchants,
         receipts,
         stats: {
@@ -82,10 +85,14 @@ export async function POST(request: NextRequest) {
           ? new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString()
           : null;
 
+      const sourceMode: EzCashSourceMode =
+        body.sourceMode === 'sms_forwarder' ? 'sms_forwarder' : 'shared_site_feed';
+
       const merchant = await createEzCashMerchant({
         name,
         ownerContact: body.ownerContact || null,
-        ezcashNumber: body.ezcashNumber || null,
+        ezcashNumber: sourceMode === 'shared_site_feed' ? SITE_EZCASH_NUMBER : body.ezcashNumber || null,
+        sourceMode,
         monthlyFeeLkr: Number(body.monthlyFeeLkr ?? 2500),
         expiresAt,
         allowAnySender: Boolean(body.allowAnySender),
@@ -144,6 +151,12 @@ export async function POST(request: NextRequest) {
       if (body.ownerContact !== undefined) patch.owner_contact = body.ownerContact ? String(body.ownerContact).trim().slice(0, 120) : null;
       if (body.ezcashNumber !== undefined) patch.ezcash_number = body.ezcashNumber ? String(body.ezcashNumber).trim().slice(0, 24) : null;
       if (body.monthlyFeeLkr !== undefined) patch.monthly_fee_lkr = Math.max(0, Number(body.monthlyFeeLkr) || 0);
+      if (body.sourceMode === 'shared_site_feed' || body.sourceMode === 'sms_forwarder') {
+        patch.source_mode = body.sourceMode;
+        if (body.sourceMode === 'shared_site_feed') {
+          patch.ezcash_number = SITE_EZCASH_NUMBER;
+        }
+      }
       if (typeof body.allowAnySender === 'boolean') patch.allow_any_sender = body.allowAnySender;
       if (body.notes !== undefined) patch.notes = body.notes ? String(body.notes).trim().slice(0, 300) : null;
 
