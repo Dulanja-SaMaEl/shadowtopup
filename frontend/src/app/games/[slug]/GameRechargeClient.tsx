@@ -57,7 +57,7 @@ export default function GameRechargeClient({ slug }: { slug: string }) {
   useEffect(() => {
     async function fetchDbPackages() {
       try {
-        const res = await fetch('/api/packages');
+        const res = await fetch('/api/packages', { cache: 'no-store' });
         const data = await res.json();
         if (data.success && data.packages && data.packages.length > 0) {
           setPackagesList(data.packages as Package[]);

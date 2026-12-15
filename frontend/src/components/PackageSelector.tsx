@@ -87,6 +87,13 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
 
   const handleAddToCart = (pkg: Package, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (pkg.under_maintenance) {
+      setMessage({
+        type: 'error',
+        text: pkg.maintenance_message || 'Weekly Lite Pack is temporarily under maintenance. Please check back shortly.',
+      });
+      return;
+    }
     if (isRestocking) {
       setMessage({
         type: 'error',
@@ -170,6 +177,13 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
     }
     if (!selectedPkg) {
       setMessage({ type: 'error', text: 'Please select a top-up package' });
+      return;
+    }
+    if (selectedPkg.under_maintenance) {
+      setMessage({
+        type: 'error',
+        text: selectedPkg.maintenance_message || 'This package is temporarily under maintenance. Please check back shortly.',
+      });
       return;
     }
     if (!verifiedPlayerUid) {
@@ -520,21 +534,38 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
               ? `Level Up (${pkg.diamond_amount} Diamonds)`
               : `${pkg.diamond_amount} Diamonds`;
 
+            const isUnderMaintenance = Boolean(pkg.under_maintenance);
+
             return (
               <div
                 key={pkg.id}
-                onClick={() => setSelectedPkg(pkg)}
-                className={`relative cursor-pointer rounded-xl border p-4 transition-all flex flex-col justify-between space-y-3.5 ${
-                  isSelected
-                    ? 'bg-[#181335] border-purple-500 shadow-[0_0_20px_rgba(168,85,247,0.28)] ring-1 ring-purple-400/50'
-                    : 'bg-[#110e24] border-purple-950/60 hover:border-purple-500/40 hover:bg-[#14102c] hover:shadow-[0_0_15px_rgba(168,85,247,0.15)]'
+                onClick={() => {
+                  if (isUnderMaintenance) {
+                    setMessage({
+                      type: 'error',
+                      text: pkg.maintenance_message || 'Weekly Lite Pack is temporarily under maintenance. Please check back shortly.',
+                    });
+                    return;
+                  }
+                  setSelectedPkg(pkg);
+                }}
+                className={`relative rounded-xl border p-4 transition-all flex flex-col justify-between space-y-3.5 ${
+                  isUnderMaintenance
+                    ? 'cursor-not-allowed opacity-65 bg-[#0e0b1f] border-amber-500/40'
+                    : isSelected
+                    ? 'cursor-pointer bg-[#181335] border-purple-500 shadow-[0_0_20px_rgba(168,85,247,0.28)] ring-1 ring-purple-400/50'
+                    : 'cursor-pointer bg-[#110e24] border-purple-950/60 hover:border-purple-500/40 hover:bg-[#14102c] hover:shadow-[0_0_15px_rgba(168,85,247,0.15)]'
                 }`}
               >
-                {pkg.badge && (
+                {isUnderMaintenance ? (
+                  <span className="absolute -top-2 right-3 px-2 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider uppercase bg-amber-500/20 text-amber-300 border border-amber-500/60 shadow-[0_0_10px_rgba(245,158,11,0.3)] flex items-center gap-1">
+                    <Clock className="w-2.5 h-2.5" /> UNDER MAINTENANCE
+                  </span>
+                ) : pkg.badge ? (
                   <span className="absolute -top-2 right-3 px-2 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider uppercase bg-purple-950/95 text-purple-300 border border-purple-600/60 shadow-[0_0_10px_rgba(168,85,247,0.3)]">
                     {pkg.badge}
                   </span>
-                )}
+                ) : null}
 
                 <div className="flex items-start gap-3">
                   <div className="w-12 h-12 rounded-lg bg-[#090714] border border-purple-950/80 flex items-center justify-center p-1.5 shrink-0">
@@ -595,19 +626,25 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={isRestocking}
-                      onClick={(e) => handleAddToCart(pkg, e)}
-                      className={`p-1.5 rounded-lg border transition-all ${
-                        isRestocking
-                          ? 'opacity-40 cursor-not-allowed bg-[#090714] border-purple-950/60 text-slate-600'
-                          : 'bg-[#090714] border-purple-950/80 text-slate-300 hover:text-white hover:border-purple-500/80 hover:shadow-[0_0_10px_rgba(168,85,247,0.25)]'
-                      }`}
-                      title={isRestocking ? 'Checkout paused during restock' : 'Add to Cart'}
-                    >
-                      <ShoppingCart className="w-3.5 h-3.5" />
-                    </button>
+                    {isUnderMaintenance ? (
+                      <span className="px-2 py-1 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-mono font-bold uppercase">
+                        Maintenance
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isRestocking}
+                        onClick={(e) => handleAddToCart(pkg, e)}
+                        className={`p-1.5 rounded-lg border transition-all ${
+                          isRestocking
+                            ? 'opacity-40 cursor-not-allowed bg-[#090714] border-purple-950/60 text-slate-600'
+                            : 'bg-[#090714] border-purple-950/80 text-slate-300 hover:text-white hover:border-purple-500/80 hover:shadow-[0_0_10px_rgba(168,85,247,0.25)]'
+                        }`}
+                        title={isRestocking ? 'Checkout paused during restock' : 'Add to Cart'}
+                      >
+                        <ShoppingCart className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <div
                       className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
                         isSelected ? 'bg-purple-600 border-purple-400 text-white shadow-[0_0_8px_rgba(168,85,247,0.5)]' : 'border-purple-950/80'

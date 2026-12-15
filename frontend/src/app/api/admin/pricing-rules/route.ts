@@ -3,55 +3,38 @@ import { createClient as createAdminClient } from '@supabase/supabase-js';
 import fs from 'fs';
 import path from 'path';
 import { requireAdmin } from '@/lib/authGuard';
+import {
+  computeRegionSummary,
+  DEFAULT_MULTI_PRICING,
+  loadEnrichedShellAccounts,
+  loadMultiRegionPricingConfig,
+  MultiRegionPricingConfig,
+} from '@/lib/shellRouting';
 
-// File-backed persistence fallback
+export const dynamic = 'force-dynamic';
+
 const CACHE_FILE_PATH = path.join(process.cwd(), '.pricing_rules_cache.json');
+let inMemoryRules: MultiRegionPricingConfig = { ...DEFAULT_MULTI_PRICING };
 
-interface PricingRulesConfig {
-  basePrice1300: number;
-  normalMarkup: number;
-  silverMarkup: number;
-  goldMarkup: number;
-  markupType: string;
-  updatedAt?: string;
-}
-
-const DEFAULT_RULES: PricingRulesConfig = {
-  basePrice1300: 3380,
-  normalMarkup: 35,
-  silverMarkup: 23,
-  goldMarkup: 15,
-  markupType: 'Percentage (%)',
-};
-
-// Global in-memory cache
-let inMemoryRules: PricingRulesConfig = { ...DEFAULT_RULES };
-
-// Helper to read disk cache
-function readDiskCache(): PricingRulesConfig {
+function readDiskCache(): MultiRegionPricingConfig {
   try {
     if (fs.existsSync(CACHE_FILE_PATH)) {
       const content = fs.readFileSync(CACHE_FILE_PATH, 'utf8');
       const parsed = JSON.parse(content);
-      if (parsed && typeof parsed.basePrice1300 === 'number') {
-        inMemoryRules = { ...DEFAULT_RULES, ...parsed };
+      if (parsed && (typeof parsed.myBasePrice === 'number' || typeof parsed.basePrice1300 === 'number')) {
+        inMemoryRules = { ...DEFAULT_MULTI_PRICING, ...parsed };
         return inMemoryRules;
       }
     }
-  } catch (e) {
-    console.warn('Note reading pricing rules disk cache:', e);
-  }
+  } catch {}
   return inMemoryRules;
 }
 
-// Helper to write disk cache
-function writeDiskCache(rules: PricingRulesConfig) {
+function writeDiskCache(rules: MultiRegionPricingConfig) {
   try {
     inMemoryRules = { ...rules, updatedAt: new Date().toISOString() };
     fs.writeFileSync(CACHE_FILE_PATH, JSON.stringify(inMemoryRules, null, 2), 'utf8');
-  } catch (e) {
-    console.warn('Note writing pricing rules disk cache:', e);
-  }
+  } catch {}
 }
 
 function getAdminClient() {
@@ -60,72 +43,39 @@ function getAdminClient() {
   if (!supabaseUrl || !supabaseServiceKey || supabaseUrl.includes('your-supabase-project')) {
     return null;
   }
-  try {
-    return createAdminClient(supabaseUrl, supabaseServiceKey);
-  } catch (e) {
-    return null;
-  }
+  return createAdminClient(supabaseUrl, supabaseServiceKey);
 }
 
-// GET: Fetch saved pricing settings (from DB or persistent cache)
+// GET: Fetch multi-region pricing rules (MY & SG separate) + per-account pricing summary
 export async function GET() {
   try {
     const adminSupabase = getAdminClient();
+    const rules = adminSupabase ? await loadMultiRegionPricingConfig(adminSupabase) : readDiskCache();
+    writeDiskCache(rules);
 
-    if (adminSupabase) {
-      // 1. Try fetching from pricing_rules table
-      const { data: dbRules, error: err1 } = await adminSupabase
-        .from('pricing_rules')
-        .select('*')
-        .eq('id', 'default')
-        .maybeSingle();
+    const accounts = adminSupabase ? await loadEnrichedShellAccounts(adminSupabase) : [];
+    const regionSummary = computeRegionSummary(accounts, rules);
+    const sanitizedAccounts = accounts.map((a) => ({
+      ...a,
+      password: a.password ? '••••••••' : '',
+    }));
 
-      if (dbRules && !err1) {
-        const rulesFromDb: PricingRulesConfig = {
-          basePrice1300: Number(dbRules.base_price_1300 ?? dbRules.basePrice1300 ?? 3380),
-          normalMarkup: Number(dbRules.normal_markup ?? dbRules.normalMarkup ?? 35),
-          silverMarkup: Number(dbRules.silver_markup ?? dbRules.silverMarkup ?? 23),
-          goldMarkup: Number(dbRules.gold_markup ?? dbRules.goldMarkup ?? 15),
-          markupType: dbRules.markup_type ?? dbRules.markupType ?? 'Percentage (%)',
-        };
-        writeDiskCache(rulesFromDb);
-        return NextResponse.json({ success: true, pricingRules: rulesFromDb });
-      }
-
-      // 2. Try fetching from system_settings table
-      const { data: dbSettings, error: err2 } = await adminSupabase
-        .from('system_settings')
-        .select('*')
-        .eq('key', 'pricing_rules')
-        .maybeSingle();
-
-      if (dbSettings && !err2 && dbSettings.value) {
-        const val = typeof dbSettings.value === 'string' ? JSON.parse(dbSettings.value) : dbSettings.value;
-        const rulesFromSettings: PricingRulesConfig = {
-          basePrice1300: Number(val.basePrice1300 ?? 3380),
-          normalMarkup: Number(val.normalMarkup ?? 35),
-          silverMarkup: Number(val.silverMarkup ?? 23),
-          goldMarkup: Number(val.goldMarkup ?? 15),
-          markupType: val.markupType ?? 'Percentage (%)',
-        };
-        writeDiskCache(rulesFromSettings);
-        return NextResponse.json({ success: true, pricingRules: rulesFromSettings });
-      }
-    }
-
-    // Fallback to disk or in-memory cache
-    const cachedRules = readDiskCache();
-    return NextResponse.json({
-      success: true,
-      pricingRules: cachedRules,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        pricingRules: rules,
+        shellAccounts: sanitizedAccounts,
+        regionSummary,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err: any) {
     console.error('Error fetching pricing rules:', err);
-    return NextResponse.json({ success: true, pricingRules: readDiskCache() });
+    return NextResponse.json({ success: true, pricingRules: readDiskCache(), shellAccounts: [] });
   }
 }
 
-// POST: Save pricing settings to DB and persistent cache, recalculate package catalog prices
+// POST: Save MY & SG separate base values and buying shell amounts
 export async function POST(request: NextRequest) {
   try {
     const adminUser = await requireAdmin();
@@ -134,86 +84,86 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const {
-      basePrice1300 = 3380,
-      normalMarkup = 35,
-      silverMarkup = 23,
-      goldMarkup = 15,
-      markupType = 'Percentage (%)',
-    } = body;
+    const adminSupabase = getAdminClient();
+    const current = adminSupabase ? await loadMultiRegionPricingConfig(adminSupabase) : readDiskCache();
 
-    const basePriceNum = Number(basePrice1300) || 3380;
-    const nMarkupNum = Number(normalMarkup) || 35;
-    const sMarkupNum = Number(silverMarkup) || 23;
-    const gMarkupNum = Number(goldMarkup) || 15;
+    const myShellAmount = Math.max(1, Math.round(Number(body.myShellAmount ?? current.myShellAmount ?? 1300)));
+    const myBasePrice = Math.max(
+      1,
+      Number(body.myBasePrice ?? body.basePrice1300 ?? current.myBasePrice ?? 3380)
+    );
+    const sgShellAmount = Math.max(1, Math.round(Number(body.sgShellAmount ?? current.sgShellAmount ?? 1000)));
+    const sgBasePrice = Math.max(1, Number(body.sgBasePrice ?? current.sgBasePrice ?? 3000));
 
-    const updatedRules: PricingRulesConfig = {
-      basePrice1300: basePriceNum,
-      normalMarkup: nMarkupNum,
-      silverMarkup: sMarkupNum,
-      goldMarkup: gMarkupNum,
-      markupType,
+    const myUnitCost = myBasePrice / myShellAmount;
+    const sgUnitCost = sgBasePrice / sgShellAmount;
+    const normalizedBase1300 = Math.round(myUnitCost * 1300 * 100) / 100;
+
+    const updatedRules: MultiRegionPricingConfig = {
+      myShellAmount,
+      myBasePrice,
+      basePrice1300: normalizedBase1300,
+      sgShellAmount,
+      sgBasePrice,
+      normalMarkup: Number(body.normalMarkup ?? current.normalMarkup ?? 35),
+      silverMarkup: Number(body.silverMarkup ?? current.silverMarkup ?? 23),
+      goldMarkup: Number(body.goldMarkup ?? current.goldMarkup ?? 15),
+      markupType: body.markupType ?? current.markupType ?? 'Percentage (%)',
+      updatedAt: new Date().toISOString(),
     };
 
-    // Save to disk & memory cache immediately
     writeDiskCache(updatedRules);
 
-    const adminSupabase = getAdminClient();
-    let dbUpdated = false;
-    let updatedPackagesCount = 0;
-
     if (adminSupabase) {
-      // 1. Save / Upsert to pricing_rules table
+      const nowIso = new Date().toISOString();
+
+      // 1. Primary multi-region persistence in pricing_settings
+      await adminSupabase.from('pricing_settings').upsert(
+        {
+          setting_key: 'multi_region_pricing_rules',
+          setting_value: updatedRules,
+          updated_at: nowIso,
+        },
+        { onConflict: 'setting_key' }
+      );
+
+      // 2. Keep legacy tables synced for backward compatibility
       try {
-        const { error: upsertErr } = await adminSupabase.from('pricing_rules').upsert(
+        await adminSupabase.from('pricing_rules').upsert(
           [
             {
               id: 'default',
-              base_price_1300: basePriceNum,
-              normal_markup: nMarkupNum,
-              silver_markup: sMarkupNum,
-              gold_markup: gMarkupNum,
-              markup_type: markupType,
-              updated_at: new Date().toISOString(),
+              base_price_1300: normalizedBase1300,
+              normal_markup: updatedRules.normalMarkup,
+              silver_markup: updatedRules.silverMarkup,
+              gold_markup: updatedRules.goldMarkup,
+              markup_type: updatedRules.markupType,
+              updated_at: nowIso,
             },
           ],
           { onConflict: 'id' }
         );
+      } catch {}
 
-        if (!upsertErr) {
-          dbUpdated = true;
-        }
-      } catch (e) {
-        console.warn('Note on pricing_rules upsert:', e);
-      }
-
-      // 2. Save / Upsert to system_settings table
       try {
         await adminSupabase.from('system_settings').upsert(
           [
             {
               key: 'pricing_rules',
               value: updatedRules,
-              updated_at: new Date().toISOString(),
+              updated_at: nowIso,
             },
           ],
           { onConflict: 'key' }
         );
-      } catch (e) {
-        console.warn('Note on system_settings upsert:', e);
-      }
-
-      // 3. Keep manual package prices intact as set by admin. Do not overwrite catalog prices.
+      } catch {}
     }
-
-    const costPerShell = basePriceNum / 1300;
 
     return NextResponse.json({
       success: true,
-      message: dbUpdated
-        ? `1,300 Shells Base Price saved to database! (Unit cost: LKR ${costPerShell.toFixed(2)}/shell)`
-        : `1,300 Shells Base Price saved and persisted! (Unit cost: LKR ${costPerShell.toFixed(2)}/shell)`,
-      unitShellCost: costPerShell.toFixed(2),
+      message: `Saved! MY: ${myShellAmount.toLocaleString()} sh @ LKR ${myBasePrice.toLocaleString()} (LKR ${myUnitCost.toFixed(2)}/sh) | SG: ${sgShellAmount.toLocaleString()} sh @ LKR ${sgBasePrice.toLocaleString()} (LKR ${sgUnitCost.toFixed(2)}/sh)`,
+      unitShellCost: myUnitCost.toFixed(2),
+      sgUnitShellCost: sgUnitCost.toFixed(2),
       pricingRules: updatedRules,
     });
   } catch (err: any) {

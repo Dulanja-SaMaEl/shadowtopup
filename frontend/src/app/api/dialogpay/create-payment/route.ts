@@ -4,6 +4,16 @@ import { getAuthenticatedUser } from '@/lib/authGuard';
 import { createDialogPayTransaction } from '@/lib/dialogPayService';
 import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import { getRestockAlert } from '@/lib/restockAlertService';
+import {
+  getEffectiveShellCost,
+  getTargetShellRegionForPackage,
+  isWeeklyLitePackage,
+  isWeeklyLiteUnderMaintenance,
+  loadEnrichedShellAccounts,
+  selectShellAccountForRegion,
+  ShellRegion,
+  WEEKLY_LITE_MAINTENANCE_MESSAGE,
+} from '@/lib/shellRouting';
 
 export async function POST(request: NextRequest) {
   try {
@@ -150,6 +160,42 @@ export async function POST(request: NextRequest) {
 
     if (subtotalAmount <= 0) {
       return NextResponse.json({ success: false, message: 'Invalid order amount.' }, { status: 400 });
+    }
+
+    // Pre-checkout multi-region Shell Stock Guard (checks SG 14sh for Weekly Lite & MY for others)
+    const enrichedAccounts = await loadEnrichedShellAccounts(adminSupabase);
+    if (
+      isWeeklyLiteUnderMaintenance(enrichedAccounts) &&
+      orderCartDetails.some((item) => isWeeklyLitePackage(item.packageName))
+    ) {
+      return NextResponse.json(
+        { success: false, message: WEEKLY_LITE_MAINTENANCE_MESSAGE },
+        { status: 400 }
+      );
+    }
+    if (enrichedAccounts.length > 0) {
+      const reqByRegion: Record<ShellRegion, number> = { MY: 0, SG: 0 };
+      for (const item of orderCartDetails) {
+        const reg = getTargetShellRegionForPackage(item.packageName, enrichedAccounts);
+        const effCost = getEffectiveShellCost(item.packageName, Number(item.shellCost) || 50, reg);
+        item.shellCost = effCost;
+        item.shellRegion = reg;
+        reqByRegion[reg] += effCost * (Number(item.quantity) || 1);
+      }
+      for (const reg of ['SG', 'MY'] as ShellRegion[]) {
+        if (reqByRegion[reg] > 0) {
+          const check = selectShellAccountForRegion(enrichedAccounts, reg, reqByRegion[reg]);
+          if (!check.sufficient) {
+            return NextResponse.json(
+              {
+                success: false,
+                message: `Topup temporarily unavailable: Insufficient ${reg} Garena Shell stock (${reqByRegion[reg]} ${reg} Shells required, ${check.account?.available_balance ?? 0} available). Please try again shortly.`,
+              },
+              { status: 400 }
+            );
+          }
+        }
+      }
     }
 
     // Apply 2.75% gateway processing fee

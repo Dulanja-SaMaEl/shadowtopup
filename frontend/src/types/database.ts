@@ -56,9 +56,13 @@ export interface Package {
   image_url?: string;
   badge?: string;
   is_active: boolean;
+  under_maintenance?: boolean;
+  maintenance_message?: string;
   created_at: string;
   updated_at: string;
 }
+
+export type ShellRegion = 'MY' | 'SG';
 
 export interface ShellAccount {
   id: string;
@@ -66,7 +70,13 @@ export interface ShellAccount {
   password?: string;
   autocode?: string | null;
   available_balance: number;
+  shell_region?: ShellRegion;
+  buying_shell_amount?: number;
+  buying_base_price?: number;
+  unit_shell_cost?: number;
   is_main: boolean;
+  is_active?: boolean;
+  notes?: string | null;
   last_synced_at?: string | null;
   created_at: string;
   updated_at: string;

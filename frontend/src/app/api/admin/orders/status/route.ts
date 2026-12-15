@@ -4,6 +4,16 @@ import { requireAdmin } from '@/lib/authGuard';
 import { executeUCBotTopup } from '@/lib/ucbotService';
 import { sendPurchaseReceiptEmail } from '@/lib/emailService';
 import { checkAndNotifyLowStock } from '@/lib/stockMonitor';
+import {
+  EnrichedShellAccount,
+  getEffectiveShellCost,
+  getTargetShellRegionForPackage,
+  getUCBotCodeForRegion,
+  loadEnrichedShellAccounts,
+  resolveShellAutocode,
+  selectShellAccountForRegion,
+  ShellRegion,
+} from '@/lib/shellRouting';
 
 export async function POST(request: NextRequest) {
   try {
@@ -203,40 +213,26 @@ export async function POST(request: NextRequest) {
         }];
       }
 
-      // Fetch active Garena shell account with available shells
-      const { data: shellAccounts } = await adminSupabase
-        .from('shell_accounts')
-        .select('*')
-        .order('is_main', { ascending: false })
-        .order('available_balance', { ascending: false });
-
-      let targetShellAcc = shellAccounts && shellAccounts.length > 0 ? shellAccounts[0] : null;
-      if (!targetShellAcc) {
-        targetShellAcc = {
-          id: 'shell_fallback_1',
-          account_username: process.env.GARENA_SHELL_USERNAME || '',
-          password: process.env.GARENA_SHELL_PASSWORD || '',
-          autocode: process.env.GARENA_SHELL_AUTOCODE || '',
-          available_balance: 6508,
-          is_main: true,
-        };
-      }
-
-      const dbAutocode = targetShellAcc?.autocode ? String(targetShellAcc.autocode).trim() : '';
-      const isAutocodeValid = dbAutocode && !dbAutocode.includes('•') && !dbAutocode.includes('*') && dbAutocode.length >= 8;
-      const shellAutocode = isAutocodeValid ? dbAutocode : (process.env.GARENA_SHELL_AUTOCODE || '');
-      const shellUser = targetShellAcc?.account_username || process.env.GARENA_SHELL_USERNAME || '';
-      const shellPass = targetShellAcc?.password || process.env.GARENA_SHELL_PASSWORD || '';
+      // Load multi-region MY + SG shell accounts
+      const allShellAccounts = await loadEnrichedShellAccounts(adminSupabase);
 
       let allDelivered = true;
-      let shellsUsed = 0;
-      let lastPostBalance: number | undefined;
       let lastGarenaTxId = '';
       let lastNickname = '';
       const deliveryNotes: string[] = [];
+      const touchedAccounts = new Map<string, { acc: EnrichedShellAccount; postBalance?: number; shellsUsed: number }>();
 
       for (const it of itemsToFulfill) {
         const qty = Math.max(1, Number(it.quantity) || 1);
+        const itemRegion: ShellRegion = getTargetShellRegionForPackage(it.packageName, allShellAccounts);
+        const effectiveShellCost = getEffectiveShellCost(it.packageName, Number(it.shellCost) || 0, itemRegion);
+        const shellCode = getUCBotCodeForRegion(itemRegion);
+        const pick = selectShellAccountForRegion(allShellAccounts, itemRegion, effectiveShellCost * qty);
+        const acc = pick.account;
+        const shellAutocode = resolveShellAutocode(acc);
+        const shellUser = acc?.account_username || (itemRegion === 'MY' ? process.env.GARENA_SHELL_USERNAME || '' : '');
+        const shellPass = acc?.password || (itemRegion === 'MY' ? process.env.GARENA_SHELL_PASSWORD || '' : '');
+
         for (let q = 0; q < qty; q++) {
           try {
             const topupRes = await executeUCBotTopup(
@@ -245,43 +241,51 @@ export async function POST(request: NextRequest) {
               'sg',
               shellUser,
               shellPass,
-              shellAutocode
+              shellAutocode,
+              shellCode
             );
 
-            if (typeof topupRes.postBalance === 'number') {
-              lastPostBalance = topupRes.postBalance;
+            if (acc && acc.id && !String(acc.id).startsWith('shell_fallback')) {
+              const tracker = touchedAccounts.get(acc.id) || { acc, shellsUsed: 0 };
+              if (typeof topupRes.postBalance === 'number') {
+                tracker.postBalance = topupRes.postBalance;
+              }
+              if (topupRes.success) {
+                tracker.shellsUsed += typeof topupRes.balanceUsed === 'number' ? topupRes.balanceUsed : effectiveShellCost;
+              }
+              touchedAccounts.set(acc.id, tracker);
             }
 
             if (topupRes.success) {
-              const deducted = typeof topupRes.balanceUsed === 'number' ? topupRes.balanceUsed : (it.shellCost || 0);
-              shellsUsed += deducted;
               if (topupRes.transactionId) lastGarenaTxId = topupRes.transactionId;
               if (topupRes.playerNickname) lastNickname = topupRes.playerNickname;
-              deliveryNotes.push(`[${it.packageName} -> ${it.playerUid}]: Delivered (Trx: ${topupRes.transactionId || 'OK'})`);
+              deliveryNotes.push(`[${it.packageName} (${itemRegion}:${shellCode}) -> ${it.playerUid}]: Delivered (Trx: ${topupRes.transactionId || 'OK'})`);
             } else {
               allDelivered = false;
-              deliveryNotes.push(`[${it.packageName} -> ${it.playerUid}]: Failed (${topupRes.message})`);
+              deliveryNotes.push(`[${it.packageName} (${itemRegion}:${shellCode}) -> ${it.playerUid}]: Failed (${topupRes.message})`);
               break;
             }
           } catch (err: any) {
             allDelivered = false;
-            deliveryNotes.push(`[${it.packageName} -> ${it.playerUid}]: Error (${err?.message})`);
+            deliveryNotes.push(`[${it.packageName} (${itemRegion}:${shellCode}) -> ${it.playerUid}]: Error (${err?.message})`);
             break;
           }
         }
         if (!allDelivered) break;
       }
 
-      // Always sync live Shell Account balance (prefer UC Bot post_balance, even on failure)
-      if ((typeof lastPostBalance === 'number' || shellsUsed > 0) && targetShellAcc?.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
-        const syncIso = new Date().toISOString();
-        await adminSupabase.from('shell_accounts').update({
-          available_balance: typeof lastPostBalance === 'number'
-            ? lastPostBalance
-            : Math.max(0, (targetShellAcc.available_balance || 0) - shellsUsed),
-          last_synced_at: syncIso,
-          updated_at: syncIso,
-        }).eq('id', targetShellAcc.id);
+      // Always sync every touched Shell Account balance independently (prefer UC Bot post_balance, even on failure)
+      for (const { acc, postBalance, shellsUsed: accShellsUsed } of touchedAccounts.values()) {
+        if (typeof postBalance === 'number' || accShellsUsed > 0) {
+          const syncIso = new Date().toISOString();
+          await adminSupabase.from('shell_accounts').update({
+            available_balance: typeof postBalance === 'number'
+              ? postBalance
+              : Math.max(0, (acc.available_balance || 0) - accShellsUsed),
+            last_synced_at: syncIso,
+            updated_at: syncIso,
+          }).eq('id', acc.id);
+        }
       }
 
       if (!allDelivered) {

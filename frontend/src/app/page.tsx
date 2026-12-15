@@ -21,6 +21,7 @@ import ChristmasSaleBannerCard from '@/components/ChristmasSaleBannerCard';
 import { createClient } from '@supabase/supabase-js';
 import { getRestockAlert } from '@/lib/restockAlertService';
 import { getSeasonalPromo } from '@/lib/seasonalPromoService';
+import { isWeeklyLiteUnderMaintenance, loadEnrichedShellAccounts } from '@/lib/shellRouting';
 import { formatCurrency, getMembershipPeakSale } from '@/lib/pricing';
 import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import { VisaLogo, MastercardLogo, EzCashLogo } from '@/components/PaymentLogos';
@@ -246,12 +247,26 @@ async function getHeroPackages() {
   return OFFICIAL_GARENA_PACKAGES;
 }
 
+async function getWeeklyLiteMaintenanceStatus(): Promise<boolean> {
+  try {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (supabaseUrl && supabaseServiceKey && !supabaseUrl.includes('your-supabase-project')) {
+      const adminSupabase = createClient(supabaseUrl, supabaseServiceKey);
+      const accounts = await loadEnrichedShellAccounts(adminSupabase);
+      return isWeeklyLiteUnderMaintenance(accounts);
+    }
+  } catch {}
+  return true;
+}
+
 export default async function HomePage() {
-  const [games, restockAlert, heroPackages, seasonalPromo] = await Promise.all([
+  const [games, restockAlert, heroPackages, seasonalPromo, weeklyLiteMaintenance] = await Promise.all([
     getFeaturedGames(),
     getRestockAlert(),
     getHeroPackages(),
     getSeasonalPromo(),
+    getWeeklyLiteMaintenanceStatus(),
   ]);
   const faqSchema = generateFAQSchema(homepageFaqs);
 
@@ -498,11 +513,15 @@ export default async function HomePage() {
                           <div>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-semibold text-white">Weekly Lite</span>
-                              {liteSale && (
+                              {weeklyLiteMaintenance ? (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[9px] font-mono font-extrabold uppercase">
+                                  Under Maintenance
+                                </span>
+                              ) : liteSale ? (
                                 <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[9px] font-mono font-extrabold">
                                   {liteSale.percentOff}% OFF
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                             <span className="text-[10px] text-purple-300/80 font-mono">
                               {litePkg?.diamond_amount ? `${litePkg.diamond_amount} Diamonds value` : '90 Diamonds value'}

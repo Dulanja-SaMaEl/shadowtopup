@@ -57,6 +57,15 @@ export default function AdminDashboardPage() {
   const [basePrice1300, setBasePrice1300] = useState(3380);
   const [dbPackages, setDbPackages] = useState<Package[]>([]);
 
+  // Multi-region Shell Stock & Cost Valuation (MY + SG separate buying rates)
+  const [regionSummary, setRegionSummary] = useState<{
+    my: { accountsCount: number; totalShells: number; totalValueLkr: number; avgUnitCost: number };
+    sg: { accountsCount: number; totalShells: number; totalValueLkr: number; avgUnitCost: number };
+    totalShells: number;
+    totalValueLkr: number;
+    hasActiveSgAccount: boolean;
+  } | null>(null);
+
   // Completely Isolated Free Fire Likes Sales Summary (NEVER mixed with Diamond/Shell sales)
   const [likesSummary, setLikesSummary] = useState<{
     totalSalesLkr: number;
@@ -67,13 +76,20 @@ export default function AdminDashboardPage() {
     customerEnabled: boolean;
   } | null>(null);
 
-  const unitShellCost = (basePrice1300 || 3380) / 1300;
-  const currentStockValueLkr = totalShellStock * unitShellCost;
+  const unitShellCost = regionSummary?.my?.avgUnitCost || (basePrice1300 || 3380) / 1300;
+  const sgUnitShellCost = regionSummary?.sg?.avgUnitCost || unitShellCost;
+  const hasActiveSg = Boolean(regionSummary?.hasActiveSgAccount);
+  const currentStockValueLkr =
+    regionSummary && typeof regionSummary.totalValueLkr === 'number'
+      ? regionSummary.totalValueLkr
+      : totalShellStock * unitShellCost;
 
   const displayPackages = dbPackages.length > 0 ? dbPackages : OFFICIAL_GARENA_PACKAGES;
   const pricingMatrixRows = displayPackages.map((pkg) => {
-    const shells = pkg.shell_cost || 0;
-    const baseCost = shells * unitShellCost;
+    const isLite = (pkg.package_name || '').toLowerCase().includes('lite');
+    const useSg = isLite && hasActiveSg;
+    const shells = useSg ? 14 : (pkg.shell_cost || 0);
+    const baseCost = shells * (useSg ? sgUnitShellCost : unitShellCost);
     const recNormal = Number(pkg.normal_price) || 0;
     const recSilver = Number(pkg.silver_price) || recNormal;
     const recGold = Number(pkg.gold_price) || recNormal;
@@ -92,10 +108,14 @@ export default function AdminDashboardPage() {
     };
   });
 
-  // Auto-calculated expected profits derived dynamically from live catalog & shell unit cost
+  // Auto-calculated expected profits derived dynamically from live catalog & MY/SG shell unit costs
   const autoProfitsConfig = useMemo(() => {
-    return generateAutoProfitsFromPackages(displayPackages, basePrice1300);
-  }, [displayPackages, basePrice1300]);
+    return generateAutoProfitsFromPackages(displayPackages, basePrice1300, {
+      myUnitShellCost: unitShellCost,
+      sgUnitShellCost,
+      useSgForWeeklyLite: hasActiveSg,
+    });
+  }, [displayPackages, basePrice1300, unitShellCost, sgUnitShellCost, hasActiveSg]);
 
   // Expected Profits & Dynamic Package Breakdown State
   const [expectedProfits, setExpectedProfits] = useState<ExpectedProfitsConfig>(DEFAULT_EXPECTED_PROFITS);
@@ -184,8 +204,9 @@ export default function AdminDashboardPage() {
       });
 
       if (matchedPkg && (matchedPkg.shell_cost || 0) > 0) {
-        const shells = matchedPkg.shell_cost || 0;
-        const unitCost = shells * shellUnitRate;
+        const orderUsedSg = isLite && (String((order as any).admin_note || '').includes('[SG:lksgshell]') || String((order as any).admin_note || '').includes('(SG:lksgshell)'));
+        const shells = orderUsedSg ? 14 : (matchedPkg.shell_cost || 0);
+        const unitCost = shells * (orderUsedSg ? sgUnitShellCost : shellUnitRate);
         const unitPrice =
           role === 'gold'
             ? Number(matchedPkg.gold_price) || Number(matchedPkg.normal_price) || 0
@@ -469,6 +490,9 @@ export default function AdminDashboardPage() {
           if (enduranceData.success && typeof enduranceData.totalShellStock === 'number') {
             setTotalShellStock(enduranceData.totalShellStock);
           }
+          if (enduranceData.success && enduranceData.regionSummary) {
+            setRegionSummary(enduranceData.regionSummary);
+          }
           const pricingData = await pricingRes.json();
           if (pricingData.success && pricingData.pricingRules && pricingData.pricingRules.basePrice1300) {
             setBasePrice1300(Number(pricingData.pricingRules.basePrice1300));
@@ -593,7 +617,9 @@ export default function AdminDashboardPage() {
                 LKR {currentStockValueLkr.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </h3>
               <p className="text-[10px] text-slate-400 font-mono">
-                {totalShellStock.toLocaleString()} Shells @ LKR {unitShellCost.toFixed(2)}/sh
+                {regionSummary && regionSummary.hasActiveSgAccount
+                  ? `MY: ${regionSummary.my.totalShells.toLocaleString()} sh + SG: ${regionSummary.sg.totalShells.toLocaleString()} sh`
+                  : `${totalShellStock.toLocaleString()} Shells @ LKR ${unitShellCost.toFixed(2)}/sh`}
               </p>
             </div>
             <Link
@@ -872,7 +898,9 @@ export default function AdminDashboardPage() {
               </div>
               <div className="text-[9px] text-slate-500 text-right mt-1">
                 {isAutoCalculating
-                  ? `Live formula: revenue − (18 shells × LKR ${unitShellCost.toFixed(2)})`
+                  ? hasActiveSg
+                    ? `SG live rate: 14 shells × LKR ${sgUnitShellCost.toFixed(2)} (SG lksgshell)`
+                    : `Live formula: revenue − (18 shells × LKR ${unitShellCost.toFixed(2)})`
                   : 'Formula: tier expected profit × units'}
               </div>
             </div>

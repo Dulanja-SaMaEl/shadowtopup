@@ -90,9 +90,22 @@ export function getTierProfitConfig(
 
 export function generateAutoProfitsFromPackages(
   packages: any[],
-  basePrice1300: number = 3380
+  basePrice1300: number = 3380,
+  options?: {
+    myUnitShellCost?: number;
+    sgUnitShellCost?: number;
+    useSgForWeeklyLite?: boolean;
+  }
 ): MultiTierExpectedProfitsConfig {
-  const unitShellCost = (basePrice1300 || 3380) / 1300;
+  const myUnitShellCost =
+    options?.myUnitShellCost && options.myUnitShellCost > 0
+      ? options.myUnitShellCost
+      : (basePrice1300 || 3380) / 1300;
+  const sgUnitShellCost =
+    options?.sgUnitShellCost && options.sgUnitShellCost > 0
+      ? options.sgUnitShellCost
+      : myUnitShellCost;
+  const useSgForLite = Boolean(options?.useSgForWeeklyLite);
 
   const findPkg = (predicate: (p: any) => boolean) => {
     return (packages || []).find(predicate);
@@ -102,11 +115,13 @@ export function generateAutoProfitsFromPackages(
     pkg: any,
     tier: UserTier,
     fallbackShells: number,
-    fallbackDefaultProfit: number
+    fallbackDefaultProfit: number,
+    isLitePack: boolean = false
   ): number => {
     if (!pkg) return fallbackDefaultProfit;
-    const shells = pkg.shell_cost ?? fallbackShells;
-    const cost = shells * unitShellCost;
+    const shells = isLitePack && useSgForLite ? 14 : (pkg.shell_cost ?? fallbackShells);
+    const unitRate = isLitePack && useSgForLite ? sgUnitShellCost : myUnitShellCost;
+    const cost = shells * unitRate;
     const price =
       tier === 'gold'
         ? Number(pkg.gold_price) || Number(pkg.normal_price) || 0
@@ -146,7 +161,7 @@ export function generateAutoProfitsFromPackages(
   const buildTier = (tier: UserTier): ExpectedProfitsTierConfig => ({
     weekly: getTierProfit(weeklyPkg, tier, 86, DEFAULT_TIER_PROFITS[tier].weekly),
     monthly: getTierProfit(monthlyPkg, tier, 430, DEFAULT_TIER_PROFITS[tier].monthly),
-    lite: getTierProfit(litePkg, tier, 18, DEFAULT_TIER_PROFITS[tier].lite),
+    lite: getTierProfit(litePkg, tier, useSgForLite ? 14 : 18, DEFAULT_TIER_PROFITS[tier].lite, true),
     d100: getTierProfit(d100Pkg, tier, 40, DEFAULT_TIER_PROFITS[tier].d100),
     d310: getTierProfit(d310Pkg, tier, 124, DEFAULT_TIER_PROFITS[tier].d310),
     d520: getTierProfit(d520Pkg, tier, 208, DEFAULT_TIER_PROFITS[tier].d520),

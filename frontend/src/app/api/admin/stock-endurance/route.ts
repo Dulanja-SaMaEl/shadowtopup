@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { requireAdmin } from '@/lib/authGuard';
+import {
+  computeRegionSummary,
+  getEffectiveShellCost,
+  getTargetShellRegionForPackage,
+  loadEnrichedShellAccounts,
+  loadMultiRegionPricingConfig,
+} from '@/lib/shellRouting';
 
 // Default packages with shell cost mappings if database is fresh
 const defaultPackageMap: Record<string, number> = {
@@ -44,20 +51,14 @@ export async function GET(request: NextRequest) {
 
     const adminSupabase = createAdminClient(supabaseUrl, supabaseServiceKey);
 
-    // 1. Fetch live shell accounts
-    const { data: accountsData } = await adminSupabase
-      .from('shell_accounts')
-      .select('*')
-      .order('created_at', { ascending: false });
+    // 1. Fetch enriched MY + SG shell accounts & multi-region pricing
+    const [accounts, pricingConfig] = await Promise.all([
+      loadEnrichedShellAccounts(adminSupabase),
+      loadMultiRegionPricingConfig(adminSupabase),
+    ]);
 
-    const accounts = accountsData && accountsData.length > 0
-      ? accountsData
-      : [];
-
-    const totalShellStock = accounts.reduce(
-      (sum: number, acc: any) => sum + Number(acc.available_balance || 0),
-      0
-    );
+    const regionSummary = computeRegionSummary(accounts, pricingConfig);
+    const totalShellStock = regionSummary.totalShells;
 
     // 2. Fetch active packages
     const { data: packagesData } = await adminSupabase
@@ -277,10 +278,17 @@ export async function GET(request: NextRequest) {
       }) + ' at ~' + timeStr;
     }
 
-    // 6. Pack purchasing capacity matrix
+    // 6. Pack purchasing capacity matrix (Weekly Lite uses SG pool @ 14sh when SG account exists; others use MY pool)
     const packCapacities = packages.map((pkg: any) => {
-      const cost = Number(pkg.shell_cost || 100);
-      const maxPacks = cost > 0 ? Math.floor(totalShellStock / cost) : 0;
+      const targetRegion = getTargetShellRegionForPackage(pkg.package_name || '', accounts);
+      const cost = getEffectiveShellCost(pkg.package_name || '', Number(pkg.shell_cost || 100), targetRegion);
+      const poolStock =
+        targetRegion === 'SG' && regionSummary.hasActiveSgAccount
+          ? regionSummary.sg.totalShells
+          : regionSummary.my.totalShells > 0
+          ? regionSummary.my.totalShells
+          : totalShellStock;
+      const maxPacks = cost > 0 ? Math.floor(poolStock / cost) : 0;
       let packStatus: 'low' | 'moderate' | 'healthy' = 'healthy';
       if (maxPacks < 5) packStatus = 'low';
       else if (maxPacks < 20) packStatus = 'moderate';
@@ -291,6 +299,7 @@ export async function GET(request: NextRequest) {
         packageType: pkg.package_type || 'diamond',
         diamondAmount: pkg.diamond_amount || 0,
         shellCost: cost,
+        shellRegion: targetRegion,
         maxPacks,
         status: packStatus,
         imageUrl: pkg.image_url || null,
@@ -301,6 +310,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       totalShellStock,
+      totalStockValueLkr: regionSummary.totalValueLkr,
+      regionSummary,
       accountsCount: accounts.length,
       burnRatePerHour: Math.round(burnRatePerHour * 10) / 10,
       burnRateSource,

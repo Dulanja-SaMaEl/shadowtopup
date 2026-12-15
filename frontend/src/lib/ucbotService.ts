@@ -153,7 +153,8 @@ export async function executeUCBotTopup(
   region: string = 'sg',
   shellUsername?: string,
   shellPassword?: string,
-  shellAutocode?: string
+  shellAutocode?: string,
+  shellCode: 'lkshell' | 'lksgshell' = 'lkshell'
 ): Promise<UCBotTopupResult> {
   const cleanUid = String(playerUid || '').trim();
   const ucBotToken = (process.env.UC_BOT_API_KEY || '').trim();
@@ -182,9 +183,10 @@ export async function executeUCBotTopup(
     };
   }
 
-  console.log(`[UC Bot Topup Engine] Initiating automated topup execution for ${packageLabel} (Pack ID: ${packId})...`);
+  const resolvedShellCode: 'lkshell' | 'lksgshell' = shellCode === 'lksgshell' ? 'lksgshell' : 'lkshell';
+  console.log(`[UC Bot Topup Engine] Initiating automated topup execution for ${packageLabel} (Pack ID: ${packId}, Code: ${resolvedShellCode})...`);
   console.log(`[UC Bot Topup Engine] Target Player UID: ${cleanUid}`);
-  console.log(`[UC Bot Topup Engine] Using Garena Account: ${resolvedUsername} with 2FA Autocode configured`);
+  console.log(`[UC Bot Topup Engine] Using Garena Account: ${resolvedUsername} (${resolvedShellCode}) with 2FA Autocode configured`);
 
   try {
     // 1. Retrieve player details using HL Gaming verification API
@@ -196,7 +198,7 @@ export async function executeUCBotTopup(
     const payload = {
       orderid: generatedTxId,
       playerid: cleanUid,
-      code: 'lkshell',
+      code: resolvedShellCode,
       package: packId,
       username: resolvedUsername,
       password: resolvedPassword,

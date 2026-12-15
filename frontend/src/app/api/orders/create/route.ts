@@ -7,6 +7,19 @@ import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import { sendPurchaseReceiptEmail } from '@/lib/emailService';
 import { checkAndNotifyLowStock } from '@/lib/stockMonitor';
 import { getRestockAlert } from '@/lib/restockAlertService';
+import {
+  EnrichedShellAccount,
+  getEffectiveShellCost,
+  getTargetShellRegionForPackage,
+  getUCBotCodeForRegion,
+  isWeeklyLitePackage,
+  isWeeklyLiteUnderMaintenance,
+  loadEnrichedShellAccounts,
+  resolveShellAutocode,
+  selectShellAccountForRegion,
+  ShellRegion,
+  WEEKLY_LITE_MAINTENANCE_MESSAGE,
+} from '@/lib/shellRouting';
 
 // Max packages sent in a single UC Bot request. Bundles never contain the same package code
 // twice (duplicates go to the next request) so a provider-side de-dupe can't silently drop items.
@@ -17,6 +30,7 @@ interface CartDispatchItem {
   packageName: string;
   playerUid: string;
   shellCost: number;
+  shellRegion?: ShellRegion;
 }
 
 type CartItemOutcome = 'delivered' | 'failed' | 'review';
@@ -28,6 +42,7 @@ interface CartDispatchResult<T> {
   transactionId?: string;
   playerNickname?: string;
   bundleNote: string;
+  shellRegion: ShellRegion;
 }
 
 function getPackageIdentifier(it: CartDispatchItem): string {
@@ -37,37 +52,33 @@ function getPackageIdentifier(it: CartDispatchItem): string {
 }
 
 /**
- * Delivers cart items through UC Bot.
- * Items for the same Player UID are bundled into ONE request ("LITE,WEEKLY"), so Garena only
- * logs in once per bundle instead of once per item.
- *
- * Outcomes per item:
- *  - delivered: UC Bot confirmed success
- *  - failed:    UC Bot failed with no sign of delivery -> caller refunds
- *  - review:    a multi-pack bundle failed but UC Bot reported a trx_id or shells used, so some
- *               packs may have been delivered -> caller must NOT auto-refund; admin reviews
+ * Delivers cart items through UC Bot with automatic MY (lkshell) / SG (lksgshell) routing.
+ * Items for the same Player UID AND same shell region are bundled into ONE request,
+ * while SG-routed Weekly Lite (14 shells) and MY-routed packs run cleanly on their own accounts.
  */
 async function dispatchCartTopups<T extends CartDispatchItem>(
   items: T[],
-  shellAcc: any
-): Promise<{ results: CartDispatchResult<T>[]; lastPostBalance?: number }> {
-  const dbAutocode = shellAcc?.autocode ? String(shellAcc.autocode).trim() : '';
-  const isDbAutocodeValid = dbAutocode && !dbAutocode.includes('•') && !dbAutocode.includes('*') && dbAutocode.length >= 8;
-  const shellAutocode = isDbAutocodeValid ? dbAutocode : (process.env.GARENA_SHELL_AUTOCODE || '');
-
-  // 1. Group by Player UID (keeps cart order)
-  const groups = new Map<string, T[]>();
+  regionAccounts: Record<ShellRegion, EnrichedShellAccount | null>
+): Promise<{
+  results: CartDispatchResult<T>[];
+  postBalanceByRegion: Partial<Record<ShellRegion, number>>;
+  shellsUsedByRegion: Record<ShellRegion, number>;
+}> {
+  // 1. Group by Player UID + Shell Region (keeps cart order)
+  const groups = new Map<string, { uid: string; region: ShellRegion; items: T[] }>();
   for (const it of items) {
-    const list = groups.get(it.playerUid) || [];
-    list.push(it);
-    groups.set(it.playerUid, list);
+    const region: ShellRegion = it.shellRegion || 'MY';
+    const key = `${it.playerUid}::${region}`;
+    const existing = groups.get(key) || { uid: it.playerUid, region, items: [] };
+    existing.items.push(it);
+    groups.set(key, existing);
   }
 
   // 2. Split each group into bundles of unique package codes
-  const bundles: { uid: string; items: T[] }[] = [];
-  for (const [uid, groupItems] of groups) {
+  const bundles: { uid: string; region: ShellRegion; items: T[] }[] = [];
+  for (const grp of groups.values()) {
     const uidBundles: T[][] = [];
-    for (const it of groupItems) {
+    for (const it of grp.items) {
       const code = getPackageIdentifier(it).toUpperCase();
       const target = uidBundles.find(
         (b) => b.length < MAX_PACKS_PER_UCBOT_REQUEST && !b.some((x) => getPackageIdentifier(x).toUpperCase() === code)
@@ -75,14 +86,18 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
       if (target) target.push(it);
       else uidBundles.push([it]);
     }
-    uidBundles.forEach((b) => bundles.push({ uid, items: b }));
+    uidBundles.forEach((b) => bundles.push({ uid: grp.uid, region: grp.region, items: b }));
   }
 
-  // 3. One UC Bot request per bundle
+  // 3. One UC Bot request per bundle using that region's shell account & code
   const results: CartDispatchResult<T>[] = [];
-  let lastPostBalance: number | undefined;
+  const postBalanceByRegion: Partial<Record<ShellRegion, number>> = {};
+  const shellsUsedByRegion: Record<ShellRegion, number> = { MY: 0, SG: 0 };
 
   for (const bundle of bundles) {
+    const shellAcc = regionAccounts[bundle.region] || regionAccounts.MY;
+    const shellAutocode = resolveShellAutocode(shellAcc);
+    const shellCode = getUCBotCodeForRegion(bundle.region);
     const codes = bundle.items.map(getPackageIdentifier);
     const isMulti = codes.length > 1;
     const expectedShells = bundle.items.reduce((sum, i) => sum + (Number(i.shellCost) || 0), 0);
@@ -93,18 +108,24 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
         bundle.uid,
         isMulti ? codes : codes[0],
         'sg',
-        shellAcc?.account_username || process.env.GARENA_SHELL_USERNAME || '',
-        shellAcc?.password || process.env.GARENA_SHELL_PASSWORD || '',
-        shellAutocode
+        shellAcc?.account_username || (bundle.region === 'MY' ? process.env.GARENA_SHELL_USERNAME || '' : ''),
+        shellAcc?.password || (bundle.region === 'MY' ? process.env.GARENA_SHELL_PASSWORD || '' : ''),
+        shellAutocode,
+        shellCode
       );
     } catch (e: any) {
       res = { success: false, message: e?.message || 'Topup delivery failed' };
     }
 
-    if (typeof res?.postBalance === 'number') lastPostBalance = res.postBalance;
+    if (typeof res?.postBalance === 'number') {
+      postBalanceByRegion[bundle.region] = res.postBalance;
+    }
 
     const usedNote = typeof res?.balanceUsed === 'number' ? ` | balance_used=${res.balanceUsed} (expected ${expectedShells})` : '';
-    const bundleNote = isMulti ? `Bundled ${codes.length} packs in 1 UCBot request [${codes.join(',')}]${usedNote}` : '';
+    const regionTag = `[${bundle.region}:${shellCode}]`;
+    const bundleNote = isMulti
+      ? `${regionTag} Bundled ${codes.length} packs in 1 UCBot request [${codes.join(',')}]${usedNote}`
+      : `${regionTag}${usedNote}`;
     let reason = typeof res?.message === 'string' ? res.message : JSON.stringify(res?.message ?? 'Topup delivery failed');
 
     let outcome: CartItemOutcome;
@@ -112,16 +133,15 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
 
     if (res?.success) {
       if (typeof reportedBalanceUsed === 'number' && reportedBalanceUsed <= 0) {
-        // Zero shells consumed -> NOTHING was delivered in-game -> safe 100% auto-refund
         outcome = 'failed';
         reason = `No shells deducted (balance_used=0, expected ${expectedShells}) — insufficient Garena Shell stock or package unavailable.`;
       } else if (isMulti && typeof reportedBalanceUsed === 'number' && reportedBalanceUsed < expectedShells) {
-        // Multi-pack bundle consumed fewer shells than expected (some packs delivered, some skipped/failed)
-        // Hold for admin review instead of falsely marking every pack completed!
         outcome = 'review';
         reason = `Partial bundle delivery detected: UC Bot consumed ${reportedBalanceUsed} of ${expectedShells} expected shells. Verify which packs landed in-game before completing or refunding.`;
       } else {
         outcome = 'delivered';
+        shellsUsedByRegion[bundle.region] +=
+          typeof reportedBalanceUsed === 'number' ? reportedBalanceUsed : expectedShells;
       }
     } else {
       const raw = res?.rawResponse || {};
@@ -140,11 +160,12 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
         transactionId: res?.transactionId,
         playerNickname: res?.playerNickname,
         bundleNote,
+        shellRegion: bundle.region,
       });
     }
   }
 
-  return { results, lastPostBalance };
+  return { results, postBalanceByRegion, shellsUsedByRegion };
 }
 
 /**
@@ -324,49 +345,76 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Shell account retrieval for automated top-up
-      let targetShellAcc: any = null;
-      if (paymentMethod === 'shadow_wallet' || paymentMethod === 'ez_cash') {
-        const { data: shellAccounts } = await adminSupabase
-          .from('shell_accounts')
-          .select('*')
-          .gte('available_balance', totalShells)
-          .order('is_main', { ascending: false })
-          .order('available_balance', { ascending: false });
+      // Shell account retrieval for automated top-up (Multi-Region MY lkshell + SG lksgshell)
+      const enrichedShellAccounts = await loadEnrichedShellAccounts(adminSupabase);
 
-        targetShellAcc = shellAccounts && shellAccounts.length > 0 ? shellAccounts[0] : null;
-        if (!targetShellAcc) {
-          const { data: anyAccounts } = await adminSupabase
-            .from('shell_accounts')
-            .select('*')
-            .order('is_main', { ascending: false })
-            .limit(1);
-          if (anyAccounts && anyAccounts.length > 0) {
-            targetShellAcc = anyAccounts[0];
+      // Block Weekly Lite Pack while SG shell account is not yet configured (Under Maintenance)
+      if (
+        isWeeklyLiteUnderMaintenance(enrichedShellAccounts) &&
+        expandedItems.some((it) => isWeeklyLitePackage(it.packageName))
+      ) {
+        return NextResponse.json(
+          { success: false, message: WEEKLY_LITE_MAINTENANCE_MESSAGE },
+          { status: 400 }
+        );
+      }
+      const requiredShellsByRegion: Record<ShellRegion, number> = { MY: 0, SG: 0 };
+
+      const routedExpandedItems = expandedItems.map((it) => {
+        const region = getTargetShellRegionForPackage(it.packageName, enrichedShellAccounts);
+        const effShellCost = getEffectiveShellCost(it.packageName, it.shellCost, region);
+        requiredShellsByRegion[region] += effShellCost;
+        return {
+          ...it,
+          shellRegion: region,
+          shellCost: effShellCost,
+        };
+      });
+
+      const regionAccounts: Record<ShellRegion, EnrichedShellAccount | null> = { MY: null, SG: null };
+      let stockDeficitMessage: string | null = null;
+
+      if (paymentMethod === 'shadow_wallet' || paymentMethod === 'ez_cash') {
+        const myPick = selectShellAccountForRegion(enrichedShellAccounts, 'MY', requiredShellsByRegion.MY);
+        const sgPick = selectShellAccountForRegion(enrichedShellAccounts, 'SG', requiredShellsByRegion.SG);
+
+        regionAccounts.MY = myPick.account || {
+          id: 'shell_fallback_1',
+          account_username: process.env.GARENA_SHELL_USERNAME || '',
+          password: process.env.GARENA_SHELL_PASSWORD || '',
+          autocode: process.env.GARENA_SHELL_AUTOCODE || '',
+          available_balance: 6508,
+          shell_region: 'MY',
+          buying_shell_amount: 1300,
+          buying_base_price: 3380,
+          unit_shell_cost: 3380 / 1300,
+          is_main: true,
+          is_active: true,
+        };
+        regionAccounts.SG = sgPick.account;
+
+        if (requiredShellsByRegion.SG > 0) {
+          const sgAvail = Number(regionAccounts.SG?.available_balance ?? 0);
+          if (!regionAccounts.SG || sgAvail < requiredShellsByRegion.SG) {
+            stockDeficitMessage = `Insufficient SG Garena Shell stock for Weekly Lite (${requiredShellsByRegion.SG} SG Shells required, ${sgAvail} available).`;
           }
         }
-
-        if (!targetShellAcc) {
-          targetShellAcc = {
-            id: 'shell_fallback_1',
-            account_username: process.env.GARENA_SHELL_USERNAME || '',
-            password: process.env.GARENA_SHELL_PASSWORD || '',
-            autocode: process.env.GARENA_SHELL_AUTOCODE || '',
-            available_balance: 6508,
-            is_main: true,
-          };
+        if (!stockDeficitMessage && requiredShellsByRegion.MY > 0) {
+          const myAvail = Number(regionAccounts.MY?.available_balance ?? 0);
+          if (myAvail < requiredShellsByRegion.MY) {
+            stockDeficitMessage = `Insufficient MY Garena Shell stock for this cart (${requiredShellsByRegion.MY} MY Shells required, ${myAvail} available).`;
+          }
         }
       }
 
       // 1. SHADOW WALLET BATCH CHECKOUT
       if (paymentMethod === 'shadow_wallet') {
         // Pre-checkout Shell Stock Guard: never charge wallet or fire UCBot if Garena stock is insufficient
-        const availableShells = Number(targetShellAcc?.available_balance ?? 0);
-        if (availableShells < totalShells) {
+        if (stockDeficitMessage) {
           checkAndNotifyLowStock(adminSupabase).catch((e) => console.warn('[StockMonitor] Wallet batch guard error:', e));
           return NextResponse.json({
             success: false,
-            message: `Topup temporarily unavailable: Insufficient Garena Shell stock for this cart (${totalShells} Shells required, ${availableShells} available). Your Shadow Wallet was NOT charged. Please try again shortly.`,
+            message: `Topup temporarily unavailable: ${stockDeficitMessage} Your Shadow Wallet was NOT charged. Please try again shortly.`,
           }, { status: 400 });
         }
 
@@ -425,7 +473,7 @@ export async function POST(request: NextRequest) {
         const reviewItems: { item: any; reason: string }[] = [];
         let failedRefundTotal = 0;
 
-        const { results: dispatchResults, lastPostBalance } = await dispatchCartTopups(expandedItems, targetShellAcc);
+        const { results: dispatchResults, postBalanceByRegion, shellsUsedByRegion } = await dispatchCartTopups(routedExpandedItems, regionAccounts);
 
         for (const r of dispatchResults) {
           const it = r.item;
@@ -523,8 +571,12 @@ export async function POST(request: NextRequest) {
           });
         }
 
-        // 2. Sync shell balance (prefer UC Bot's live post-balance, even if delivery failed!)
-        await syncShellAccountBalance(adminSupabase, targetShellAcc, lastPostBalance, shellsUsedTotal);
+        // 2. Sync shell balances per region (prefer UC Bot's live post-balance, even if delivery failed!)
+        for (const reg of ['MY', 'SG'] as ShellRegion[]) {
+          if (regionAccounts[reg] && (typeof postBalanceByRegion[reg] === 'number' || shellsUsedByRegion[reg] > 0)) {
+            await syncShellAccountBalance(adminSupabase, regionAccounts[reg], postBalanceByRegion[reg], shellsUsedByRegion[reg]);
+          }
+        }
 
         const reviewTotal = reviewItems.reduce((sum, r) => sum + r.item.unitPrice, 0);
 
@@ -671,8 +723,7 @@ export async function POST(request: NextRequest) {
 
         // Pre-dispatch Shell Stock Guard for verified eZ Cash batch checkout:
         // If Garena Shell stock is insufficient, safely credit verified funds to Shadow Wallet without firing empty UCBot calls
-        const availableShellsEz = Number(targetShellAcc?.available_balance ?? 0);
-        if (availableShellsEz < totalShells) {
+        if (stockDeficitMessage) {
           const { data: profData } = await adminSupabase
             .from('profiles')
             .select('wallet_balance')
@@ -690,7 +741,7 @@ export async function POST(request: NextRequest) {
             user_id: authUser.id,
             amount: paidAmount,
             balance_after: newBal,
-            description: `eZ Cash TxID: ${cleanEzTrxId} credited to Shadow Wallet: Insufficient Garena Shell stock for cart (${totalShells} Shells required, ${availableShellsEz} available).`,
+            description: `eZ Cash TxID: ${cleanEzTrxId} credited to Shadow Wallet: ${stockDeficitMessage}`,
           });
 
           try {
@@ -712,7 +763,7 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({
             success: false,
             refunded_to_wallet: true,
-            message: `eZ Cash verified (LKR ${paidAmount.toLocaleString()}), but Garena Shell stock is currently insufficient (${totalShells} Shells required). Your full payment has been safely credited to your Shadow Wallet balance!`,
+            message: `eZ Cash verified (LKR ${paidAmount.toLocaleString()}), but Garena Shell stock is currently insufficient (${stockDeficitMessage}). Your full payment has been safely credited to your Shadow Wallet balance!`,
           }, { status: 400 });
         }
 
@@ -725,7 +776,7 @@ export async function POST(request: NextRequest) {
         const reviewItems: { item: any; reason: string }[] = [];
         let failedRefundTotal = 0;
 
-        const { results: dispatchResults, lastPostBalance } = await dispatchCartTopups(expandedItems, targetShellAcc);
+        const { results: dispatchResults, postBalanceByRegion, shellsUsedByRegion } = await dispatchCartTopups(routedExpandedItems, regionAccounts);
 
         for (const r of dispatchResults) {
           const it = r.item;
@@ -822,8 +873,12 @@ export async function POST(request: NextRequest) {
           });
         }
 
-        // 2. Sync shell balance (prefer UC Bot's live post-balance, even if delivery failed!)
-        await syncShellAccountBalance(adminSupabase, targetShellAcc, lastPostBalance, shellsUsedTotal);
+        // 2. Sync shell balances per region (prefer UC Bot's live post-balance, even if delivery failed!)
+        for (const reg of ['MY', 'SG'] as ShellRegion[]) {
+          if (regionAccounts[reg] && (typeof postBalanceByRegion[reg] === 'number' || shellsUsedByRegion[reg] > 0)) {
+            await syncShellAccountBalance(adminSupabase, regionAccounts[reg], postBalanceByRegion[reg], shellsUsedByRegion[reg]);
+          }
+        }
 
         // 3. Audit claimed eZ Cash payment
         try {
@@ -1054,6 +1109,17 @@ export async function POST(request: NextRequest) {
     const amountToDeduct = verifiedPrice;
     const effectiveUserId = authUser.id;
 
+    // Block Weekly Lite Pack while SG shell account is not yet configured (Under Maintenance)
+    if (isWeeklyLitePackage(verifiedPackageName)) {
+      const checkAccountsForLite = await loadEnrichedShellAccounts(adminSupabase);
+      if (isWeeklyLiteUnderMaintenance(checkAccountsForLite)) {
+        return NextResponse.json(
+          { success: false, message: WEEKLY_LITE_MAINTENANCE_MESSAGE },
+          { status: 400 }
+        );
+      }
+    }
+
     let initialStatus = receiptUrl ? 'proof_submitted' : 'pending';
     let topupDispatchMsg = '';
     let ucBotSuccessData: any = null;
@@ -1078,42 +1144,30 @@ export async function POST(request: NextRequest) {
         }, { status: 400 });
       }
 
-      // Check available Garena Shell accounts stock
-      const { data: shellAccounts } = await adminSupabase
-        .from('shell_accounts')
-        .select('*')
-        .gte('available_balance', requiredShellCost)
-        .order('is_main', { ascending: false })
-        .order('available_balance', { ascending: false });
+      // Resolve multi-region routing (Weekly Lite -> SG lksgshell 14 shells when SG account configured; others -> MY lkshell)
+      const enrichedAccountsSingleW = await loadEnrichedShellAccounts(adminSupabase);
+      const singleRegionW = getTargetShellRegionForPackage(verifiedPackageName, enrichedAccountsSingleW);
+      const effectiveShellCostW = getEffectiveShellCost(verifiedPackageName, requiredShellCost, singleRegionW);
+      const shellCodeW = getUCBotCodeForRegion(singleRegionW);
+      const pickW = selectShellAccountForRegion(enrichedAccountsSingleW, singleRegionW, effectiveShellCostW);
 
-      let targetShellAcc = shellAccounts && shellAccounts.length > 0 ? shellAccounts[0] : null;
-
-      if (!targetShellAcc) {
-        const { data: anyAccounts } = await adminSupabase
-          .from('shell_accounts')
-          .select('*')
-          .order('is_main', { ascending: false })
-          .limit(1);
-        if (anyAccounts && anyAccounts.length > 0) {
-          targetShellAcc = anyAccounts[0];
-        }
-      }
-
-      if (!targetShellAcc) {
+      let targetShellAcc: any = pickW.account;
+      if (!targetShellAcc && singleRegionW === 'MY') {
         targetShellAcc = {
           id: 'shell_fallback_1',
           account_username: process.env.GARENA_SHELL_USERNAME || '',
           password: process.env.GARENA_SHELL_PASSWORD || '',
           autocode: process.env.GARENA_SHELL_AUTOCODE || '',
           available_balance: 6508,
+          shell_region: 'MY',
           is_main: true,
         };
       }
 
-      if ((targetShellAcc.available_balance ?? 0) < requiredShellCost) {
+      if (!targetShellAcc || (targetShellAcc.available_balance ?? 0) < effectiveShellCostW) {
         return NextResponse.json({
           success: false,
-          message: `Topup unavailable: Insufficient Garena Shell stock for ${verifiedPackageName} (${requiredShellCost} Shells required). Please contact support.`,
+          message: `Topup unavailable: Insufficient ${singleRegionW} Garena Shell stock for ${verifiedPackageName} (${effectiveShellCostW} ${singleRegionW} Shells required). Please contact support.`,
         }, { status: 400 });
       }
 
@@ -1143,16 +1197,14 @@ export async function POST(request: NextRequest) {
         type: 'PACKAGE_PURCHASE',
         amount: -amountToDeduct,
         balance_after: newWalletBalance,
-        description: `Purchased package: ${verifiedPackageName} (${requiredShellCost} Shells) -> Free Fire UID: ${sanitizedPlayerUid}`,
+        description: `Purchased package: ${verifiedPackageName} (${effectiveShellCostW} ${singleRegionW} Shells) -> Free Fire UID: ${sanitizedPlayerUid}`,
         created_at: new Date().toISOString(),
       }]);
 
       // Trigger UCBot Topup API delivery
       let ucBotRes: any = null;
       try {
-        const dbAutocode = targetShellAcc?.autocode ? String(targetShellAcc.autocode).trim() : '';
-        const isDbAutocodeValid = dbAutocode && !dbAutocode.includes('•') && !dbAutocode.includes('*') && dbAutocode.length >= 8;
-        const shellAutocode = isDbAutocodeValid ? dbAutocode : (process.env.GARENA_SHELL_AUTOCODE || '');
+        const shellAutocode = resolveShellAutocode(targetShellAcc);
 
         const targetPackageIdentifier = (dbPackage.package_code && String(dbPackage.package_code).trim())
           ? String(dbPackage.package_code).trim()
@@ -1162,11 +1214,12 @@ export async function POST(request: NextRequest) {
           sanitizedPlayerUid,
           targetPackageIdentifier,
           'sg',
-          targetShellAcc?.account_username || process.env.GARENA_SHELL_USERNAME || '',
-          targetShellAcc?.password || process.env.GARENA_SHELL_PASSWORD || '',
-          shellAutocode
+          targetShellAcc?.account_username || (singleRegionW === 'MY' ? process.env.GARENA_SHELL_USERNAME || '' : ''),
+          targetShellAcc?.password || (singleRegionW === 'MY' ? process.env.GARENA_SHELL_PASSWORD || '' : ''),
+          shellAutocode,
+          shellCodeW
         );
-        topupDispatchMsg = ucBotRes.message;
+        topupDispatchMsg = `[${singleRegionW}:${shellCodeW}] ${ucBotRes.message}`;
       } catch (e: any) {
         console.error('[Order Flow] UC Bot Topup Exception:', e);
         ucBotRes = {
@@ -1310,39 +1363,27 @@ export async function POST(request: NextRequest) {
         }, { status: 400 });
       }
 
-      // Check available Garena Shell accounts stock
-      const { data: shellAccounts } = await adminSupabase
-        .from('shell_accounts')
-        .select('*')
-        .gte('available_balance', requiredShellCost)
-        .order('is_main', { ascending: false })
-        .order('available_balance', { ascending: false });
+      // Resolve multi-region routing for eZ Cash single package (Weekly Lite -> SG lksgshell 14 shells)
+      const enrichedAccountsSingleEz = await loadEnrichedShellAccounts(adminSupabase);
+      const singleRegionEz = getTargetShellRegionForPackage(verifiedPackageName, enrichedAccountsSingleEz);
+      const effectiveShellCostEz = getEffectiveShellCost(verifiedPackageName, requiredShellCost, singleRegionEz);
+      const shellCodeEz = getUCBotCodeForRegion(singleRegionEz);
+      const pickEz = selectShellAccountForRegion(enrichedAccountsSingleEz, singleRegionEz, effectiveShellCostEz);
 
-      let targetShellAcc = shellAccounts && shellAccounts.length > 0 ? shellAccounts[0] : null;
-
-      if (!targetShellAcc) {
-        const { data: anyAccounts } = await adminSupabase
-          .from('shell_accounts')
-          .select('*')
-          .order('is_main', { ascending: false })
-          .limit(1);
-        if (anyAccounts && anyAccounts.length > 0) {
-          targetShellAcc = anyAccounts[0];
-        }
-      }
-
-      if (!targetShellAcc) {
+      let targetShellAcc: any = pickEz.account;
+      if (!targetShellAcc && singleRegionEz === 'MY') {
         targetShellAcc = {
           id: 'shell_fallback_1',
           account_username: process.env.GARENA_SHELL_USERNAME || '',
           password: process.env.GARENA_SHELL_PASSWORD || '',
           autocode: process.env.GARENA_SHELL_AUTOCODE || '',
           available_balance: 6508,
+          shell_region: 'MY',
           is_main: true,
         };
       }
 
-      if ((targetShellAcc.available_balance ?? 0) < requiredShellCost) {
+      if (!targetShellAcc || (targetShellAcc.available_balance ?? 0) < effectiveShellCostEz) {
         // Automatically credit the verified money to Shadow Wallet so funds are never lost
         const { data: profData } = await adminSupabase
           .from('profiles')
@@ -1356,22 +1397,20 @@ export async function POST(request: NextRequest) {
           user_id: effectiveUserId,
           amount: paidAmount,
           balance_after: newBal,
-          description: `Credited payment for ${verifiedPackageName}: Insufficient Garena Shell stock at time of order. Funds added to your Shadow Wallet.`,
+          description: `Credited payment for ${verifiedPackageName}: Insufficient ${singleRegionEz} Garena Shell stock at time of order. Funds added to your Shadow Wallet.`,
         });
 
         return NextResponse.json({
           success: false,
           refunded_to_wallet: true,
-          message: `Topup currently unavailable (Insufficient Garena Shell stock). Your payment of LKR ${paidAmount.toLocaleString()} has been safely credited to your Shadow Wallet balance.`,
+          message: `Topup currently unavailable (Insufficient ${singleRegionEz} Garena Shell stock). Your payment of LKR ${paidAmount.toLocaleString()} has been safely credited to your Shadow Wallet balance.`,
         }, { status: 400 });
       }
 
       // Execute UCBot Topup Delivery
       let ucBotRes: any = null;
       try {
-        const dbAutocode = targetShellAcc?.autocode ? String(targetShellAcc.autocode).trim() : '';
-        const isDbAutocodeValid = dbAutocode && !dbAutocode.includes('•') && !dbAutocode.includes('*') && dbAutocode.length >= 8;
-        const shellAutocode = isDbAutocodeValid ? dbAutocode : (process.env.GARENA_SHELL_AUTOCODE || '');
+        const shellAutocode = resolveShellAutocode(targetShellAcc);
 
         const targetPackageIdentifier = (dbPackage.package_code && String(dbPackage.package_code).trim())
           ? String(dbPackage.package_code).trim()
@@ -1381,11 +1420,12 @@ export async function POST(request: NextRequest) {
           sanitizedPlayerUid,
           targetPackageIdentifier,
           'sg',
-          targetShellAcc?.account_username || process.env.GARENA_SHELL_USERNAME || '',
-          targetShellAcc?.password || process.env.GARENA_SHELL_PASSWORD || '',
-          shellAutocode
+          targetShellAcc?.account_username || (singleRegionEz === 'MY' ? process.env.GARENA_SHELL_USERNAME || '' : ''),
+          targetShellAcc?.password || (singleRegionEz === 'MY' ? process.env.GARENA_SHELL_PASSWORD || '' : ''),
+          shellAutocode,
+          shellCodeEz
         );
-        topupDispatchMsg = ucBotRes.message;
+        topupDispatchMsg = `[${singleRegionEz}:${shellCodeEz}] ${ucBotRes.message}`;
       } catch (e: any) {
         console.error('[Order Flow eZ Cash] UC Bot Topup Exception:', e);
         ucBotRes = {
