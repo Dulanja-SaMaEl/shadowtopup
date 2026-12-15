@@ -3,10 +3,10 @@ import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { requireAdmin } from '@/lib/authGuard';
 import {
   computeRegionSummary,
-  getEffectiveShellCost,
-  getTargetShellRegionForPackage,
   loadEnrichedShellAccounts,
   loadMultiRegionPricingConfig,
+  readPackageShellRoutingMap,
+  resolvePackageRouting,
 } from '@/lib/shellRouting';
 
 // Default packages with shell cost mappings if database is fresh
@@ -51,10 +51,11 @@ export async function GET(request: NextRequest) {
 
     const adminSupabase = createAdminClient(supabaseUrl, supabaseServiceKey);
 
-    // 1. Fetch enriched MY + SG shell accounts & multi-region pricing
-    const [accounts, pricingConfig] = await Promise.all([
+    // 1. Fetch enriched MY + SG shell accounts, multi-region pricing & per-package routing overrides
+    const [accounts, pricingConfig, pkgRoutingMap] = await Promise.all([
       loadEnrichedShellAccounts(adminSupabase),
       loadMultiRegionPricingConfig(adminSupabase),
+      readPackageShellRoutingMap(adminSupabase),
     ]);
 
     const regionSummary = computeRegionSummary(accounts, pricingConfig);
@@ -278,10 +279,17 @@ export async function GET(request: NextRequest) {
       }) + ' at ~' + timeStr;
     }
 
-    // 6. Pack purchasing capacity matrix (Weekly Lite uses SG pool @ 14sh when SG account exists; others use MY pool)
+    // 6. Pack purchasing capacity matrix (honors Admin per-package shell routing!)
     const packCapacities = packages.map((pkg: any) => {
-      const targetRegion = getTargetShellRegionForPackage(pkg.package_name || '', accounts);
-      const cost = getEffectiveShellCost(pkg.package_name || '', Number(pkg.shell_cost || 100), targetRegion);
+      const route = resolvePackageRouting({
+        packageId: pkg.id,
+        packageName: pkg.package_name || '',
+        dbShellCost: Number(pkg.shell_cost || 100),
+        accounts,
+        routingMap: pkgRoutingMap,
+      });
+      const targetRegion = route.region;
+      const cost = route.shellCost;
       const poolStock =
         targetRegion === 'SG' && regionSummary.hasActiveSgAccount
           ? regionSummary.sg.totalShells

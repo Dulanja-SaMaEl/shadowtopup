@@ -5,6 +5,7 @@ import {
   isWeeklyLitePackage,
   isWeeklyLiteUnderMaintenance,
   loadEnrichedShellAccounts,
+  readPackageShellRoutingMap,
   WEEKLY_LITE_MAINTENANCE_MESSAGE,
 } from '@/lib/shellRouting';
 
@@ -24,16 +25,17 @@ export async function GET() {
 
     if (supabaseUrl && supabaseServiceKey && !supabaseUrl.includes('your-supabase-project')) {
       const adminSupabase = createAdminClient(supabaseUrl, supabaseServiceKey);
-      const [{ data, error }, shellAccounts] = await Promise.all([
+      const [{ data, error }, shellAccounts, routingMap] = await Promise.all([
         adminSupabase
           .from('packages')
           .select('*')
           .eq('is_active', true)
           .order('shell_cost', { ascending: true }),
         loadEnrichedShellAccounts(adminSupabase),
+        readPackageShellRoutingMap(adminSupabase),
       ]);
 
-      weeklyLiteUnderMaintenance = isWeeklyLiteUnderMaintenance(shellAccounts);
+      weeklyLiteUnderMaintenance = isWeeklyLiteUnderMaintenance(shellAccounts, routingMap);
 
       if (!error && data && data.length > 0) {
         rawPackages = data;

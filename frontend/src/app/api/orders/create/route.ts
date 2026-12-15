@@ -9,14 +9,14 @@ import { checkAndNotifyLowStock } from '@/lib/stockMonitor';
 import { getRestockAlert } from '@/lib/restockAlertService';
 import {
   EnrichedShellAccount,
-  getEffectiveShellCost,
-  getTargetShellRegionForPackage,
   getUCBotCodeForRegion,
   isWeeklyLitePackage,
   isWeeklyLiteUnderMaintenance,
   loadEnrichedShellAccounts,
+  readPackageShellRoutingMap,
+  resolvePackageRouting,
   resolveShellAutocode,
-  selectShellAccountForRegion,
+  selectShellAccountForRoute,
   ShellRegion,
   WEEKLY_LITE_MAINTENANCE_MESSAGE,
 } from '@/lib/shellRouting';
@@ -31,6 +31,7 @@ interface CartDispatchItem {
   playerUid: string;
   shellCost: number;
   shellRegion?: ShellRegion;
+  shellAccount?: EnrichedShellAccount | null;
 }
 
 type CartItemOutcome = 'delivered' | 'failed' | 'review';
@@ -58,24 +59,28 @@ function getPackageIdentifier(it: CartDispatchItem): string {
  */
 async function dispatchCartTopups<T extends CartDispatchItem>(
   items: T[],
-  regionAccounts: Record<ShellRegion, EnrichedShellAccount | null>
+  fallbackMyAccount: EnrichedShellAccount | null
 ): Promise<{
   results: CartDispatchResult<T>[];
-  postBalanceByRegion: Partial<Record<ShellRegion, number>>;
-  shellsUsedByRegion: Record<ShellRegion, number>;
+  accountUpdates: Map<string, { account: EnrichedShellAccount; postBalance?: number; shellsUsed: number }>;
 }> {
-  // 1. Group by Player UID + Shell Region (keeps cart order)
-  const groups = new Map<string, { uid: string; region: ShellRegion; items: T[] }>();
+  // 1. Group by Player UID + Shell Region + Target Shell Account (keeps cart order)
+  const groups = new Map<
+    string,
+    { uid: string; region: ShellRegion; account: EnrichedShellAccount | null; items: T[] }
+  >();
   for (const it of items) {
     const region: ShellRegion = it.shellRegion || 'MY';
-    const key = `${it.playerUid}::${region}`;
-    const existing = groups.get(key) || { uid: it.playerUid, region, items: [] };
+    const account = it.shellAccount || (region === 'MY' ? fallbackMyAccount : null);
+    const accKey = account?.id || `default_${region}`;
+    const key = `${it.playerUid}::${region}::${accKey}`;
+    const existing = groups.get(key) || { uid: it.playerUid, region, account, items: [] };
     existing.items.push(it);
     groups.set(key, existing);
   }
 
   // 2. Split each group into bundles of unique package codes
-  const bundles: { uid: string; region: ShellRegion; items: T[] }[] = [];
+  const bundles: { uid: string; region: ShellRegion; account: EnrichedShellAccount | null; items: T[] }[] = [];
   for (const grp of groups.values()) {
     const uidBundles: T[][] = [];
     for (const it of grp.items) {
@@ -86,16 +91,15 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
       if (target) target.push(it);
       else uidBundles.push([it]);
     }
-    uidBundles.forEach((b) => bundles.push({ uid: grp.uid, region: grp.region, items: b }));
+    uidBundles.forEach((b) => bundles.push({ uid: grp.uid, region: grp.region, account: grp.account, items: b }));
   }
 
-  // 3. One UC Bot request per bundle using that region's shell account & code
+  // 3. One UC Bot request per bundle using that item's resolved shell account & code
   const results: CartDispatchResult<T>[] = [];
-  const postBalanceByRegion: Partial<Record<ShellRegion, number>> = {};
-  const shellsUsedByRegion: Record<ShellRegion, number> = { MY: 0, SG: 0 };
+  const accountUpdates = new Map<string, { account: EnrichedShellAccount; postBalance?: number; shellsUsed: number }>();
 
   for (const bundle of bundles) {
-    const shellAcc = regionAccounts[bundle.region] || regionAccounts.MY;
+    const shellAcc = bundle.account || (bundle.region === 'MY' ? fallbackMyAccount : null);
     const shellAutocode = resolveShellAutocode(shellAcc);
     const shellCode = getUCBotCodeForRegion(bundle.region);
     const codes = bundle.items.map(getPackageIdentifier);
@@ -117,8 +121,19 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
       res = { success: false, message: e?.message || 'Topup delivery failed' };
     }
 
+    const ensureUpdateEntry = () => {
+      if (!shellAcc?.id) return null;
+      let entry = accountUpdates.get(shellAcc.id);
+      if (!entry) {
+        entry = { account: shellAcc, shellsUsed: 0 };
+        accountUpdates.set(shellAcc.id, entry);
+      }
+      return entry;
+    };
+
     if (typeof res?.postBalance === 'number') {
-      postBalanceByRegion[bundle.region] = res.postBalance;
+      const entry = ensureUpdateEntry();
+      if (entry) entry.postBalance = res.postBalance;
     }
 
     const usedNote = typeof res?.balanceUsed === 'number' ? ` | balance_used=${res.balanceUsed} (expected ${expectedShells})` : '';
@@ -140,8 +155,10 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
         reason = `Partial bundle delivery detected: UC Bot consumed ${reportedBalanceUsed} of ${expectedShells} expected shells. Verify which packs landed in-game before completing or refunding.`;
       } else {
         outcome = 'delivered';
-        shellsUsedByRegion[bundle.region] +=
-          typeof reportedBalanceUsed === 'number' ? reportedBalanceUsed : expectedShells;
+        const entry = ensureUpdateEntry();
+        if (entry) {
+          entry.shellsUsed += typeof reportedBalanceUsed === 'number' ? reportedBalanceUsed : expectedShells;
+        }
       }
     } else {
       const raw = res?.rawResponse || {};
@@ -165,7 +182,7 @@ async function dispatchCartTopups<T extends CartDispatchItem>(
     }
   }
 
-  return { results, postBalanceByRegion, shellsUsedByRegion };
+  return { results, accountUpdates };
 }
 
 /**
@@ -345,12 +362,15 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Shell account retrieval for automated top-up (Multi-Region MY lkshell + SG lksgshell)
-      const enrichedShellAccounts = await loadEnrichedShellAccounts(adminSupabase);
+      // Shell account retrieval for automated top-up (Multi-Region MY lkshell + SG lksgshell + Per-Package Routing)
+      const [enrichedShellAccounts, pkgRoutingMap] = await Promise.all([
+        loadEnrichedShellAccounts(adminSupabase),
+        readPackageShellRoutingMap(adminSupabase),
+      ]);
 
-      // Block Weekly Lite Pack while SG shell account is not yet configured (Under Maintenance)
+      // Block Weekly Lite Pack while its active route is SG and no SG shell account is configured (Under Maintenance)
       if (
-        isWeeklyLiteUnderMaintenance(enrichedShellAccounts) &&
+        isWeeklyLiteUnderMaintenance(enrichedShellAccounts, pkgRoutingMap) &&
         expandedItems.some((it) => isWeeklyLitePackage(it.packageName))
       ) {
         return NextResponse.json(
@@ -358,54 +378,70 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-      const requiredShellsByRegion: Record<ShellRegion, number> = { MY: 0, SG: 0 };
 
-      const routedExpandedItems = expandedItems.map((it) => {
-        const region = getTargetShellRegionForPackage(it.packageName, enrichedShellAccounts);
-        const effShellCost = getEffectiveShellCost(it.packageName, it.shellCost, region);
-        requiredShellsByRegion[region] += effShellCost;
-        return {
-          ...it,
-          shellRegion: region,
-          shellCost: effShellCost,
-        };
+      const fallbackMyAccount: EnrichedShellAccount = {
+        id: 'shell_fallback_1',
+        account_username: process.env.GARENA_SHELL_USERNAME || '',
+        password: process.env.GARENA_SHELL_PASSWORD || '',
+        autocode: process.env.GARENA_SHELL_AUTOCODE || '',
+        available_balance: 6508,
+        shell_region: 'MY',
+        buying_shell_amount: 1300,
+        buying_base_price: 3380,
+        unit_shell_cost: 3380 / 1300,
+        is_main: true,
+        is_active: true,
+      };
+
+      // Resolve each item's exact shell route (region, shell cost, optional pinned shell account)
+      const prelimRouted = expandedItems.map((it) => {
+        const route = resolvePackageRouting({
+          packageId: it.packageId,
+          packageName: it.packageName,
+          dbShellCost: it.shellCost,
+          accounts: enrichedShellAccounts,
+          routingMap: pkgRoutingMap,
+        });
+        return { ...it, route };
       });
 
-      const regionAccounts: Record<ShellRegion, EnrichedShellAccount | null> = { MY: null, SG: null };
+      // Sum required shells per target bucket (either a pinned account ID or region pool)
+      const requiredByKey = new Map<string, number>();
+      for (const item of prelimRouted) {
+        const key = item.route.pinnedAccountId ? `acc:${item.route.pinnedAccountId}` : `reg:${item.route.region}`;
+        requiredByKey.set(key, (requiredByKey.get(key) || 0) + item.route.shellCost);
+      }
+
+      const accountByKey = new Map<string, EnrichedShellAccount | null>();
       let stockDeficitMessage: string | null = null;
 
       if (paymentMethod === 'shadow_wallet' || paymentMethod === 'ez_cash') {
-        const myPick = selectShellAccountForRegion(enrichedShellAccounts, 'MY', requiredShellsByRegion.MY);
-        const sgPick = selectShellAccountForRegion(enrichedShellAccounts, 'SG', requiredShellsByRegion.SG);
+        for (const item of prelimRouted) {
+          const key = item.route.pinnedAccountId ? `acc:${item.route.pinnedAccountId}` : `reg:${item.route.region}`;
+          if (accountByKey.has(key)) continue;
 
-        regionAccounts.MY = myPick.account || {
-          id: 'shell_fallback_1',
-          account_username: process.env.GARENA_SHELL_USERNAME || '',
-          password: process.env.GARENA_SHELL_PASSWORD || '',
-          autocode: process.env.GARENA_SHELL_AUTOCODE || '',
-          available_balance: 6508,
-          shell_region: 'MY',
-          buying_shell_amount: 1300,
-          buying_base_price: 3380,
-          unit_shell_cost: 3380 / 1300,
-          is_main: true,
-          is_active: true,
-        };
-        regionAccounts.SG = sgPick.account;
+          const needed = requiredByKey.get(key) || item.route.shellCost;
+          const pick = selectShellAccountForRoute(enrichedShellAccounts, item.route, needed);
+          const chosen = pick.account || (item.route.region === 'MY' && !item.route.pinnedAccountId ? fallbackMyAccount : null);
+          accountByKey.set(key, chosen);
 
-        if (requiredShellsByRegion.SG > 0) {
-          const sgAvail = Number(regionAccounts.SG?.available_balance ?? 0);
-          if (!regionAccounts.SG || sgAvail < requiredShellsByRegion.SG) {
-            stockDeficitMessage = `Insufficient SG Garena Shell stock for Weekly Lite (${requiredShellsByRegion.SG} SG Shells required, ${sgAvail} available).`;
-          }
-        }
-        if (!stockDeficitMessage && requiredShellsByRegion.MY > 0) {
-          const myAvail = Number(regionAccounts.MY?.available_balance ?? 0);
-          if (myAvail < requiredShellsByRegion.MY) {
-            stockDeficitMessage = `Insufficient MY Garena Shell stock for this cart (${requiredShellsByRegion.MY} MY Shells required, ${myAvail} available).`;
+          const avail = Number(chosen?.available_balance ?? 0);
+          if (!chosen || avail < needed) {
+            stockDeficitMessage = `Insufficient ${item.route.region} Garena Shell stock for ${item.packageName} (${needed} ${item.route.region} Shells required, ${avail} available).`;
+            break;
           }
         }
       }
+
+      const routedExpandedItems = prelimRouted.map((item) => {
+        const key = item.route.pinnedAccountId ? `acc:${item.route.pinnedAccountId}` : `reg:${item.route.region}`;
+        return {
+          ...item,
+          shellRegion: item.route.region,
+          shellCost: item.route.shellCost,
+          shellAccount: accountByKey.get(key) || null,
+        };
+      });
 
       // 1. SHADOW WALLET BATCH CHECKOUT
       if (paymentMethod === 'shadow_wallet') {
@@ -473,7 +509,7 @@ export async function POST(request: NextRequest) {
         const reviewItems: { item: any; reason: string }[] = [];
         let failedRefundTotal = 0;
 
-        const { results: dispatchResults, postBalanceByRegion, shellsUsedByRegion } = await dispatchCartTopups(routedExpandedItems, regionAccounts);
+        const { results: dispatchResults, accountUpdates } = await dispatchCartTopups(routedExpandedItems, fallbackMyAccount);
 
         for (const r of dispatchResults) {
           const it = r.item;
@@ -571,10 +607,10 @@ export async function POST(request: NextRequest) {
           });
         }
 
-        // 2. Sync shell balances per region (prefer UC Bot's live post-balance, even if delivery failed!)
-        for (const reg of ['MY', 'SG'] as ShellRegion[]) {
-          if (regionAccounts[reg] && (typeof postBalanceByRegion[reg] === 'number' || shellsUsedByRegion[reg] > 0)) {
-            await syncShellAccountBalance(adminSupabase, regionAccounts[reg], postBalanceByRegion[reg], shellsUsedByRegion[reg]);
+        // 2. Sync shell balances per used shell account (prefer UC Bot's live post-balance, even if delivery failed!)
+        for (const upd of accountUpdates.values()) {
+          if (typeof upd.postBalance === 'number' || upd.shellsUsed > 0) {
+            await syncShellAccountBalance(adminSupabase, upd.account, upd.postBalance, upd.shellsUsed);
           }
         }
 
@@ -776,7 +812,7 @@ export async function POST(request: NextRequest) {
         const reviewItems: { item: any; reason: string }[] = [];
         let failedRefundTotal = 0;
 
-        const { results: dispatchResults, postBalanceByRegion, shellsUsedByRegion } = await dispatchCartTopups(routedExpandedItems, regionAccounts);
+        const { results: dispatchResults, accountUpdates } = await dispatchCartTopups(routedExpandedItems, fallbackMyAccount);
 
         for (const r of dispatchResults) {
           const it = r.item;
@@ -873,10 +909,10 @@ export async function POST(request: NextRequest) {
           });
         }
 
-        // 2. Sync shell balances per region (prefer UC Bot's live post-balance, even if delivery failed!)
-        for (const reg of ['MY', 'SG'] as ShellRegion[]) {
-          if (regionAccounts[reg] && (typeof postBalanceByRegion[reg] === 'number' || shellsUsedByRegion[reg] > 0)) {
-            await syncShellAccountBalance(adminSupabase, regionAccounts[reg], postBalanceByRegion[reg], shellsUsedByRegion[reg]);
+        // 2. Sync shell balances per used shell account (prefer UC Bot's live post-balance, even if delivery failed!)
+        for (const upd of accountUpdates.values()) {
+          if (typeof upd.postBalance === 'number' || upd.shellsUsed > 0) {
+            await syncShellAccountBalance(adminSupabase, upd.account, upd.postBalance, upd.shellsUsed);
           }
         }
 
@@ -1109,16 +1145,27 @@ export async function POST(request: NextRequest) {
     const amountToDeduct = verifiedPrice;
     const effectiveUserId = authUser.id;
 
-    // Block Weekly Lite Pack while SG shell account is not yet configured (Under Maintenance)
-    if (isWeeklyLitePackage(verifiedPackageName)) {
-      const checkAccountsForLite = await loadEnrichedShellAccounts(adminSupabase);
-      if (isWeeklyLiteUnderMaintenance(checkAccountsForLite)) {
-        return NextResponse.json(
-          { success: false, message: WEEKLY_LITE_MAINTENANCE_MESSAGE },
-          { status: 400 }
-        );
-      }
+    const [singleShellAccounts, singleRoutingMap] = await Promise.all([
+      loadEnrichedShellAccounts(adminSupabase),
+      readPackageShellRoutingMap(adminSupabase),
+    ]);
+
+    // Block Weekly Lite Pack while its active route is SG and no SG shell account is configured (Under Maintenance)
+    if (isWeeklyLitePackage(verifiedPackageName) && isWeeklyLiteUnderMaintenance(singleShellAccounts, singleRoutingMap)) {
+      return NextResponse.json(
+        { success: false, message: WEEKLY_LITE_MAINTENANCE_MESSAGE },
+        { status: 400 }
+      );
     }
+
+    const singleRoute = resolvePackageRouting({
+      packageId: dbPackage.id || packageId,
+      packageName: verifiedPackageName,
+      dbShellCost: requiredShellCost,
+      accounts: singleShellAccounts,
+      routingMap: singleRoutingMap,
+    });
+    let actualShellsDeducted = singleRoute.shellCost;
 
     let initialStatus = receiptUrl ? 'proof_submitted' : 'pending';
     let topupDispatchMsg = '';
@@ -1144,15 +1191,14 @@ export async function POST(request: NextRequest) {
         }, { status: 400 });
       }
 
-      // Resolve multi-region routing (Weekly Lite -> SG lksgshell 14 shells when SG account configured; others -> MY lkshell)
-      const enrichedAccountsSingleW = await loadEnrichedShellAccounts(adminSupabase);
-      const singleRegionW = getTargetShellRegionForPackage(verifiedPackageName, enrichedAccountsSingleW);
-      const effectiveShellCostW = getEffectiveShellCost(verifiedPackageName, requiredShellCost, singleRegionW);
-      const shellCodeW = getUCBotCodeForRegion(singleRegionW);
-      const pickW = selectShellAccountForRegion(enrichedAccountsSingleW, singleRegionW, effectiveShellCostW);
+      // Resolve multi-region & per-package routing (honors Admin pinned account / MY or SG toggle)
+      const singleRegionW = singleRoute.region;
+      const effectiveShellCostW = singleRoute.shellCost;
+      const shellCodeW = singleRoute.shellCode;
+      const pickW = selectShellAccountForRoute(singleShellAccounts, singleRoute, effectiveShellCostW);
 
       let targetShellAcc: any = pickW.account;
-      if (!targetShellAcc && singleRegionW === 'MY') {
+      if (!targetShellAcc && singleRegionW === 'MY' && !singleRoute.pinnedAccountId) {
         targetShellAcc = {
           id: 'shell_fallback_1',
           account_username: process.env.GARENA_SHELL_USERNAME || '',
@@ -1277,11 +1323,12 @@ export async function POST(request: NextRequest) {
       // Topup SUCCEEDED!
       initialStatus = 'completed';
       ucBotSuccessData = ucBotRes;
+      actualShellsDeducted = typeof ucBotRes.balanceUsed === 'number' && ucBotRes.balanceUsed > 0 ? ucBotRes.balanceUsed : effectiveShellCostW;
 
       // Update Shell balance
       const newShellBal = typeof ucBotRes.postBalance === 'number'
         ? ucBotRes.postBalance
-        : Math.max(0, ((targetShellAcc?.available_balance ?? 6508)) - (ucBotRes.balanceUsed || requiredShellCost));
+        : Math.max(0, ((targetShellAcc?.available_balance ?? 6508)) - actualShellsDeducted);
 
       if (targetShellAcc && targetShellAcc.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
         await adminSupabase
@@ -1363,15 +1410,14 @@ export async function POST(request: NextRequest) {
         }, { status: 400 });
       }
 
-      // Resolve multi-region routing for eZ Cash single package (Weekly Lite -> SG lksgshell 14 shells)
-      const enrichedAccountsSingleEz = await loadEnrichedShellAccounts(adminSupabase);
-      const singleRegionEz = getTargetShellRegionForPackage(verifiedPackageName, enrichedAccountsSingleEz);
-      const effectiveShellCostEz = getEffectiveShellCost(verifiedPackageName, requiredShellCost, singleRegionEz);
-      const shellCodeEz = getUCBotCodeForRegion(singleRegionEz);
-      const pickEz = selectShellAccountForRegion(enrichedAccountsSingleEz, singleRegionEz, effectiveShellCostEz);
+      // Resolve multi-region & per-package routing for eZ Cash single package
+      const singleRegionEz = singleRoute.region;
+      const effectiveShellCostEz = singleRoute.shellCost;
+      const shellCodeEz = singleRoute.shellCode;
+      const pickEz = selectShellAccountForRoute(singleShellAccounts, singleRoute, effectiveShellCostEz);
 
       let targetShellAcc: any = pickEz.account;
-      if (!targetShellAcc && singleRegionEz === 'MY') {
+      if (!targetShellAcc && singleRegionEz === 'MY' && !singleRoute.pinnedAccountId) {
         targetShellAcc = {
           id: 'shell_fallback_1',
           account_username: process.env.GARENA_SHELL_USERNAME || '',
@@ -1465,11 +1511,12 @@ export async function POST(request: NextRequest) {
       // Topup SUCCEEDED!
       initialStatus = 'completed';
       ucBotSuccessData = ucBotRes;
+      actualShellsDeducted = typeof ucBotRes.balanceUsed === 'number' && ucBotRes.balanceUsed > 0 ? ucBotRes.balanceUsed : effectiveShellCostEz;
 
       // Update Shell balance
       const newShellBal = typeof ucBotRes.postBalance === 'number'
         ? ucBotRes.postBalance
-        : Math.max(0, ((targetShellAcc?.available_balance ?? 6508)) - (ucBotRes.balanceUsed || requiredShellCost));
+        : Math.max(0, ((targetShellAcc?.available_balance ?? 6508)) - actualShellsDeducted);
 
       if (targetShellAcc && targetShellAcc.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
         await adminSupabase
@@ -1502,6 +1549,11 @@ export async function POST(request: NextRequest) {
     let insertedOrder: any = null;
     let orderErr: any = null;
 
+    const singleAdminNote =
+      paymentMethod === 'ez_cash' && ezCashTrxId
+        ? `eZ Cash TxID: ${ezCashTrxId}${topupDispatchMsg ? ` | ${topupDispatchMsg}` : ''}`
+        : topupDispatchMsg || undefined;
+
     const fullPayload: any = {
       user_id: effectiveUserId,
       total_amount: amountToDeduct,
@@ -1511,7 +1563,7 @@ export async function POST(request: NextRequest) {
       free_fire_player_id: sanitizedPlayerUid,
       package_name: verifiedPackageName,
       payment_method: paymentMethod,
-      admin_note: paymentMethod === 'ez_cash' && ezCashTrxId ? `eZ Cash TxID: ${ezCashTrxId}` : undefined,
+      admin_note: singleAdminNote,
     };
 
     const { data: ordData1, error: err1 } = await adminSupabase
@@ -1553,7 +1605,7 @@ export async function POST(request: NextRequest) {
       package_id: dbPackage.id || packageId,
       package_name: verifiedPackageName,
       free_fire_player_id: sanitizedPlayerUid,
-      shells_deducted: requiredShellCost,
+      shells_deducted: actualShellsDeducted,
       price_paid: amountToDeduct,
       price_tier: userRole,
       status: initialStatus,

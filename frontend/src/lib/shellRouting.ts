@@ -28,6 +28,22 @@ export interface ShellAccountMetaEntry {
   buying_base_price: number;
 }
 
+export interface PackageShellRouteRule {
+  shell_region: ShellRegion;
+  shell_account_id?: string | null;
+  shell_cost_override?: number | null;
+}
+
+export type PackageShellRoutingMap = Record<string, PackageShellRouteRule>;
+
+export interface ResolvedPackageRoute {
+  region: ShellRegion;
+  shellCode: UCBotShellCode;
+  shellCost: number;
+  pinnedAccountId: string | null;
+  isCustomRule: boolean;
+}
+
 export interface MultiRegionPricingConfig {
   // MY defaults (backward compatible with basePrice1300)
   myShellAmount: number;
@@ -61,11 +77,160 @@ export const WEEKLY_LITE_MAINTENANCE_MESSAGE =
   'Weekly Lite Pack is temporarily under maintenance while we connect our new SG server stock. Please check back shortly.';
 
 /**
- * Weekly Lite Pack stays automatically under maintenance until at least one active
- * SG shell account is added in Admin -> Shell Accounts.
+ * Weekly Lite Pack stays automatically under maintenance if its active route is SG
+ * and no active SG shell account is added yet in Admin -> Shell Accounts.
+ * If admin explicitly toggles Weekly Lite back to MY, it becomes immediately available.
  */
-export function isWeeklyLiteUnderMaintenance(accounts: EnrichedShellAccount[]): boolean {
+export function isWeeklyLiteUnderMaintenance(
+  accounts: EnrichedShellAccount[],
+  routingMap?: PackageShellRoutingMap
+): boolean {
+  if (routingMap) {
+    const customRule =
+      routingMap['11111111-1111-1111-1111-111111111009'] ||
+      routingMap['weekly lite pack'] ||
+      routingMap['weekly lite'] ||
+      routingMap['lite'];
+    if (customRule && customRule.shell_region === 'MY') {
+      return false;
+    }
+  }
   return !accounts.some((a) => a.shell_region === 'SG' && a.is_active !== false);
+}
+
+export async function readPackageShellRoutingMap(
+  adminSupabase: SupabaseClient | null
+): Promise<PackageShellRoutingMap> {
+  if (!adminSupabase) return {};
+  try {
+    const { data, error } = await adminSupabase
+      .from('pricing_settings')
+      .select('setting_value')
+      .eq('setting_key', 'package_shell_routing')
+      .maybeSingle();
+    if (!error && data?.setting_value && typeof data.setting_value === 'object') {
+      return data.setting_value as PackageShellRoutingMap;
+    }
+  } catch {}
+  return {};
+}
+
+export async function savePackageShellRouteRule(
+  adminSupabase: SupabaseClient | null,
+  params: {
+    packageId?: string | null;
+    packageName?: string | null;
+    shellRegion: ShellRegion;
+    shellAccountId?: string | null;
+    shellCostOverride?: number | null;
+  }
+): Promise<PackageShellRoutingMap> {
+  const current = await readPackageShellRoutingMap(adminSupabase);
+  const rule: PackageShellRouteRule = {
+    shell_region: normalizeShellRegion(params.shellRegion),
+    shell_account_id: params.shellAccountId ? String(params.shellAccountId).trim() : null,
+    shell_cost_override:
+      params.shellCostOverride !== undefined &&
+      params.shellCostOverride !== null &&
+      Number(params.shellCostOverride) > 0
+        ? Math.round(Number(params.shellCostOverride))
+        : null,
+  };
+
+  const next: PackageShellRoutingMap = { ...current };
+  if (params.packageId) next[String(params.packageId)] = rule;
+  if (params.packageName) next[String(params.packageName).trim().toLowerCase()] = rule;
+
+  if (adminSupabase) {
+    await adminSupabase.from('pricing_settings').upsert(
+      {
+        setting_key: 'package_shell_routing',
+        setting_value: next,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'setting_key' }
+    );
+  }
+
+  return next;
+}
+
+/**
+ * Resolves exact shell region, UC Bot code, pinned account, and effective shell cost
+ * for any package, honoring Admin per-package routing overrides first.
+ */
+export function resolvePackageRouting(params: {
+  packageId?: string | null;
+  packageName: string;
+  dbShellCost: number;
+  accounts: EnrichedShellAccount[];
+  routingMap?: PackageShellRoutingMap;
+}): ResolvedPackageRoute {
+  const nameKey = String(params.packageName || '').trim().toLowerCase();
+  const customRule =
+    (params.packageId && params.routingMap?.[String(params.packageId)]) ||
+    (nameKey && params.routingMap?.[nameKey]) ||
+    null;
+
+  if (customRule) {
+    let region: ShellRegion = normalizeShellRegion(customRule.shell_region);
+    let pinnedAccountId = customRule.shell_account_id || null;
+
+    if (pinnedAccountId) {
+      const pinned = params.accounts.find((a) => a.id === pinnedAccountId && a.is_active !== false);
+      if (pinned) {
+        region = pinned.shell_region;
+      } else {
+        pinnedAccountId = null;
+      }
+    }
+
+    const shellCost =
+      customRule.shell_cost_override && customRule.shell_cost_override > 0
+        ? customRule.shell_cost_override
+        : getEffectiveShellCost(params.packageName, params.dbShellCost, region);
+
+    return {
+      region,
+      shellCode: getUCBotCodeForRegion(region),
+      shellCost,
+      pinnedAccountId,
+      isCustomRule: true,
+    };
+  }
+
+  const defaultRegion = getTargetShellRegionForPackage(params.packageName, params.accounts);
+  const shellCost = getEffectiveShellCost(params.packageName, params.dbShellCost, defaultRegion);
+
+  return {
+    region: defaultRegion,
+    shellCode: getUCBotCodeForRegion(defaultRegion),
+    shellCost,
+    pinnedAccountId: null,
+    isCustomRule: false,
+  };
+}
+
+/**
+ * Picks the best shell account for a resolved route (honoring a pinned account ID if set).
+ */
+export function selectShellAccountForRoute(
+  accounts: EnrichedShellAccount[],
+  route: ResolvedPackageRoute,
+  requiredShells: number
+): { account: EnrichedShellAccount | null; sufficient: boolean; regionTotalStock: number } {
+  if (route.pinnedAccountId) {
+    const pinned = accounts.find((a) => a.id === route.pinnedAccountId && a.is_active !== false);
+    if (pinned) {
+      const bal = Number(pinned.available_balance || 0);
+      return {
+        account: pinned,
+        sufficient: bal >= requiredShells,
+        regionTotalStock: bal,
+      };
+    }
+  }
+  return selectShellAccountForRegion(accounts, route.region, requiredShells);
 }
 
 export function normalizeShellRegion(raw?: string | null): ShellRegion {

@@ -21,7 +21,7 @@ import ChristmasSaleBannerCard from '@/components/ChristmasSaleBannerCard';
 import { createClient } from '@supabase/supabase-js';
 import { getRestockAlert } from '@/lib/restockAlertService';
 import { getSeasonalPromo } from '@/lib/seasonalPromoService';
-import { isWeeklyLiteUnderMaintenance, loadEnrichedShellAccounts } from '@/lib/shellRouting';
+import { isWeeklyLiteUnderMaintenance, loadEnrichedShellAccounts, readPackageShellRoutingMap } from '@/lib/shellRouting';
 import { formatCurrency, getMembershipPeakSale } from '@/lib/pricing';
 import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import { VisaLogo, MastercardLogo, EzCashLogo } from '@/components/PaymentLogos';
@@ -253,8 +253,11 @@ async function getWeeklyLiteMaintenanceStatus(): Promise<boolean> {
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (supabaseUrl && supabaseServiceKey && !supabaseUrl.includes('your-supabase-project')) {
       const adminSupabase = createClient(supabaseUrl, supabaseServiceKey);
-      const accounts = await loadEnrichedShellAccounts(adminSupabase);
-      return isWeeklyLiteUnderMaintenance(accounts);
+      const [accounts, routingMap] = await Promise.all([
+        loadEnrichedShellAccounts(adminSupabase),
+        readPackageShellRoutingMap(adminSupabase),
+      ]);
+      return isWeeklyLiteUnderMaintenance(accounts, routingMap);
     }
   } catch {}
   return true;

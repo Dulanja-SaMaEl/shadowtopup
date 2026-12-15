@@ -4,13 +4,11 @@ import { sendPurchaseReceiptEmail } from './emailService';
 import { checkAndNotifyLowStock } from './stockMonitor';
 import {
   EnrichedShellAccount,
-  getEffectiveShellCost,
-  getTargetShellRegionForPackage,
-  getUCBotCodeForRegion,
   loadEnrichedShellAccounts,
+  readPackageShellRoutingMap,
+  resolvePackageRouting,
   resolveShellAutocode,
-  selectShellAccountForRegion,
-  ShellRegion,
+  selectShellAccountForRoute,
 } from './shellRouting';
 
 interface FulfillDialogPayOrderOptions {
@@ -96,10 +94,13 @@ export async function fulfillDialogPayOrder(options: FulfillDialogPayOrderOption
     }];
   }
 
-  // 3. Load enriched MY + SG shell accounts for multi-region delivery
-  const allShellAccounts = await loadEnrichedShellAccounts(adminSupabase);
+  // 3. Load enriched MY + SG shell accounts & per-package routing overrides
+  const [allShellAccounts, pkgRoutingMap] = await Promise.all([
+    loadEnrichedShellAccounts(adminSupabase),
+    readPackageShellRoutingMap(adminSupabase),
+  ]);
 
-  // 4. Deliver each item via UC Bot using the correct region (Weekly Lite -> SG lksgshell 14sh; others -> MY lkshell)
+  // 4. Deliver each item via UC Bot using the configured shell route
   let allDelivered = true;
   let shellsUsed = 0;
   let lastGarenaTxId = '';
@@ -109,10 +110,17 @@ export async function fulfillDialogPayOrder(options: FulfillDialogPayOrderOption
 
   for (const it of cartItems) {
     const qty = Number(it.quantity) || 1;
-    const itemRegion: ShellRegion = getTargetShellRegionForPackage(it.packageName, allShellAccounts);
-    const effectiveShellCost = getEffectiveShellCost(it.packageName, Number(it.shellCost) || 50, itemRegion);
-    const shellCode = getUCBotCodeForRegion(itemRegion);
-    const pick = selectShellAccountForRegion(allShellAccounts, itemRegion, effectiveShellCost * qty);
+    const route = resolvePackageRouting({
+      packageId: it.packageId,
+      packageName: it.packageName,
+      dbShellCost: Number(it.shellCost) || 50,
+      accounts: allShellAccounts,
+      routingMap: pkgRoutingMap,
+    });
+    const itemRegion = route.region;
+    const effectiveShellCost = route.shellCost;
+    const shellCode = route.shellCode;
+    const pick = selectShellAccountForRoute(allShellAccounts, route, effectiveShellCost * qty);
     const acc = pick.account;
     const shellAutocode = resolveShellAutocode(acc);
 

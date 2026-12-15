@@ -6,13 +6,11 @@ import { sendPurchaseReceiptEmail } from '@/lib/emailService';
 import { checkAndNotifyLowStock } from '@/lib/stockMonitor';
 import {
   EnrichedShellAccount,
-  getEffectiveShellCost,
-  getTargetShellRegionForPackage,
-  getUCBotCodeForRegion,
   loadEnrichedShellAccounts,
+  readPackageShellRoutingMap,
+  resolvePackageRouting,
   resolveShellAutocode,
-  selectShellAccountForRegion,
-  ShellRegion,
+  selectShellAccountForRoute,
 } from '@/lib/shellRouting';
 
 export async function POST(request: NextRequest) {
@@ -213,8 +211,11 @@ export async function POST(request: NextRequest) {
         }];
       }
 
-      // Load multi-region MY + SG shell accounts
-      const allShellAccounts = await loadEnrichedShellAccounts(adminSupabase);
+      // Load multi-region MY + SG shell accounts & per-package routing overrides
+      const [allShellAccounts, pkgRoutingMap] = await Promise.all([
+        loadEnrichedShellAccounts(adminSupabase),
+        readPackageShellRoutingMap(adminSupabase),
+      ]);
 
       let allDelivered = true;
       let lastGarenaTxId = '';
@@ -224,10 +225,17 @@ export async function POST(request: NextRequest) {
 
       for (const it of itemsToFulfill) {
         const qty = Math.max(1, Number(it.quantity) || 1);
-        const itemRegion: ShellRegion = getTargetShellRegionForPackage(it.packageName, allShellAccounts);
-        const effectiveShellCost = getEffectiveShellCost(it.packageName, Number(it.shellCost) || 0, itemRegion);
-        const shellCode = getUCBotCodeForRegion(itemRegion);
-        const pick = selectShellAccountForRegion(allShellAccounts, itemRegion, effectiveShellCost * qty);
+        const route = resolvePackageRouting({
+          packageId: (it as any).packageId || null,
+          packageName: it.packageName,
+          dbShellCost: Number(it.shellCost) || 0,
+          accounts: allShellAccounts,
+          routingMap: pkgRoutingMap,
+        });
+        const itemRegion = route.region;
+        const effectiveShellCost = route.shellCost;
+        const shellCode = route.shellCode;
+        const pick = selectShellAccountForRoute(allShellAccounts, route, effectiveShellCost * qty);
         const acc = pick.account;
         const shellAutocode = resolveShellAutocode(acc);
         const shellUser = acc?.account_username || (itemRegion === 'MY' ? process.env.GARENA_SHELL_USERNAME || '' : '');
