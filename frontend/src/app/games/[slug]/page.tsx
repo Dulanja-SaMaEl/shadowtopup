@@ -5,6 +5,14 @@ import { ChevronRight, Home, ShieldCheck, Zap, HelpCircle, CheckCircle2 } from '
 import GameRechargeClient from './GameRechargeClient';
 import ChristmasSaleBannerCard from '@/components/ChristmasSaleBannerCard';
 import { createClient } from '@supabase/supabase-js';
+import type { Package } from '@/types/database';
+import {
+  isWeeklyLitePackage,
+  isWeeklyLiteUnderMaintenance,
+  loadEnrichedShellAccounts,
+  readPackageShellRoutingMap,
+  WEEKLY_LITE_MAINTENANCE_MESSAGE,
+} from '@/lib/shellRouting';
 import {
   SITE_NAME,
   createCanonicalUrl,
@@ -12,6 +20,9 @@ import {
   generateGameProductSchema,
   generateFAQSchema,
 } from '@/lib/seo';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -153,21 +164,45 @@ export default async function GameDetailPage({ params }: PageProps) {
     faqs: [],
   };
 
-  // Fetch real verified reviews from Supabase for Rich Snippet accuracy
+  // Fetch live active packages + verified reviews from Supabase on the server
   let liveReviews: { author: string; datePublished: string; reviewBody: string; ratingValue?: number }[] = [];
   let ratingValue = '5.0';
   let reviewCount = 0;
+  let initialPackages: Package[] = [];
 
   try {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (supabaseUrl && supabaseKey) {
       const supabase = createClient(supabaseUrl, supabaseKey);
-      const { data: revData } = await supabase
-        .from('reviews')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(10);
+      const [{ data: revData }, { data: pkgData }, shellAccounts, routingMap] = await Promise.all([
+        supabase
+          .from('reviews')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(10),
+        supabase
+          .from('packages')
+          .select('*')
+          .eq('is_active', true)
+          .order('shell_cost', { ascending: true }),
+        loadEnrichedShellAccounts(supabase),
+        readPackageShellRoutingMap(supabase),
+      ]);
+
+      const weeklyLiteMaintenance = isWeeklyLiteUnderMaintenance(shellAccounts, routingMap);
+      if (pkgData && pkgData.length > 0) {
+        initialPackages = pkgData.map((pkg: any) => ({
+          ...pkg,
+          under_maintenance: Boolean(
+            weeklyLiteMaintenance && isWeeklyLitePackage(pkg.package_name || pkg.package_code)
+          ),
+          maintenance_message:
+            weeklyLiteMaintenance && isWeeklyLitePackage(pkg.package_name || pkg.package_code)
+              ? WEEKLY_LITE_MAINTENANCE_MESSAGE
+              : undefined,
+        }));
+      }
 
       if (revData && revData.length > 0) {
         reviewCount = revData.length;
@@ -182,7 +217,7 @@ export default async function GameDetailPage({ params }: PageProps) {
       }
     }
   } catch (err) {
-    console.warn('Reviews fetch error for schema markup:', err);
+    console.warn('Server fetch error on game page:', err);
   }
 
   const breadcrumbSchema = generateBreadcrumbSchema([
@@ -244,7 +279,7 @@ export default async function GameDetailPage({ params }: PageProps) {
         <ChristmasSaleBannerCard variant="compact" />
 
         {/* Client Interactive Recharge Engine (UID Verification, Package Selection, Reviews) */}
-        <GameRechargeClient slug={slug} />
+        <GameRechargeClient slug={slug} initialPackages={initialPackages} />
 
         {/* Semantic Information & Trust Section */}
         <section className="bg-[#141229] border border-purple-950/40 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl">

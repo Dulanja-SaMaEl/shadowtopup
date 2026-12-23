@@ -19,29 +19,38 @@ export async function GET() {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    let rawPackages: any[] = OFFICIAL_GARENA_PACKAGES;
-    let source = 'fallback';
+    let rawPackages: any[] = [];
+    let source = 'database';
     let weeklyLiteUnderMaintenance = true;
 
-    if (supabaseUrl && supabaseServiceKey && !supabaseUrl.includes('your-supabase-project')) {
-      const adminSupabase = createAdminClient(supabaseUrl, supabaseServiceKey);
-      const [{ data, error }, shellAccounts, routingMap] = await Promise.all([
-        adminSupabase
-          .from('packages')
-          .select('*')
-          .eq('is_active', true)
-          .order('shell_cost', { ascending: true }),
-        loadEnrichedShellAccounts(adminSupabase),
-        readPackageShellRoutingMap(adminSupabase),
-      ]);
-
-      weeklyLiteUnderMaintenance = isWeeklyLiteUnderMaintenance(shellAccounts, routingMap);
-
-      if (!error && data && data.length > 0) {
-        rawPackages = data;
-        source = 'database';
-      }
+    if (!supabaseUrl || !supabaseServiceKey || supabaseUrl.includes('your-supabase-project')) {
+      return NextResponse.json(
+        { success: false, message: 'Database configuration missing', packages: [] },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
+
+    const adminSupabase = createAdminClient(supabaseUrl, supabaseServiceKey);
+    const [{ data, error }, shellAccounts, routingMap] = await Promise.all([
+      adminSupabase
+        .from('packages')
+        .select('*')
+        .eq('is_active', true)
+        .order('shell_cost', { ascending: true }),
+      loadEnrichedShellAccounts(adminSupabase),
+      readPackageShellRoutingMap(adminSupabase),
+    ]);
+
+    if (error) {
+      console.error('Error fetching packages from DB:', error);
+      return NextResponse.json(
+        { success: false, message: 'Failed to load live packages from database', packages: [] },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    weeklyLiteUnderMaintenance = isWeeklyLiteUnderMaintenance(shellAccounts, routingMap);
+    rawPackages = data || [];
 
     const packages = rawPackages.map((pkg: any) => {
       if (weeklyLiteUnderMaintenance && isWeeklyLitePackage(pkg.package_name || pkg.package_code)) {
@@ -63,10 +72,13 @@ export async function GET() {
     );
   } catch (err: any) {
     console.error('Error fetching packages from DB:', err);
-    return NextResponse.json({
-      success: true,
-      packages: OFFICIAL_GARENA_PACKAGES,
-      source: 'fallback',
-    });
+    return NextResponse.json(
+      {
+        success: false,
+        packages: [],
+        message: 'Unable to load live packages right now. Please refresh.',
+      },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 }

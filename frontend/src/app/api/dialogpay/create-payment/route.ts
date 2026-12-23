@@ -59,9 +59,19 @@ export async function POST(request: NextRequest) {
     const userRole = (authUser.role || 'normal').toLowerCase();
     const normalizedRole = userRole === 'gold' || userRole === 'admin' ? 'gold' : (userRole === 'silver' ? 'silver' : 'normal');
 
-    // Fetch packages catalog
-    const { data: allDbPackages } = await adminSupabase.from('packages').select('*');
-    const catalog = allDbPackages && allDbPackages.length > 0 ? allDbPackages : OFFICIAL_GARENA_PACKAGES;
+    // Fetch active packages strictly from database (never allow deleted/fallback packages)
+    const { data: allDbPackages, error: pkgFetchErr } = await adminSupabase
+      .from('packages')
+      .select('*')
+      .eq('is_active', true);
+
+    if (pkgFetchErr || !allDbPackages || allDbPackages.length === 0) {
+      return NextResponse.json(
+        { success: false, message: 'Unable to load active package catalog. Please refresh and try again.' },
+        { status: 503 }
+      );
+    }
+    const catalog = allDbPackages;
 
     const GATEWAY_FEE_PERCENT = 0.0275; // 2.75% gateway processing fee
     let subtotalAmount = 0;
@@ -82,12 +92,11 @@ export async function POST(request: NextRequest) {
         }
 
         let dbPkg = catalog.find((p: any) => p.id === it.packageId) ||
-          catalog.find((p: any) => p.package_name.toLowerCase() === (it.packageName || '').toLowerCase()) ||
-          OFFICIAL_GARENA_PACKAGES.find((p: any) => p.id === it.packageId || p.package_name.toLowerCase() === (it.packageName || '').toLowerCase());
+          catalog.find((p: any) => p.package_name.toLowerCase() === (it.packageName || '').toLowerCase());
 
-        if (!dbPkg) {
+        if (!dbPkg || dbPkg.is_active === false) {
           return NextResponse.json(
-            { success: false, message: `Package "${it.packageName || it.packageId}" not found.` },
+            { success: false, message: `Package "${it.packageName || it.packageId}" is no longer available. Please refresh the page.` },
             { status: 400 }
           );
         }
@@ -129,11 +138,10 @@ export async function POST(request: NextRequest) {
       }
 
       let dbPkg = catalog.find((p: any) => p.id === packageId) ||
-        catalog.find((p: any) => p.package_name.toLowerCase() === (packageName || '').toLowerCase()) ||
-        OFFICIAL_GARENA_PACKAGES.find((p: any) => p.id === packageId || p.package_name.toLowerCase() === (packageName || '').toLowerCase());
+        catalog.find((p: any) => p.package_name.toLowerCase() === (packageName || '').toLowerCase());
 
-      if (!dbPkg) {
-        return NextResponse.json({ success: false, message: 'Selected package not found.' }, { status: 400 });
+      if (!dbPkg || dbPkg.is_active === false) {
+        return NextResponse.json({ success: false, message: 'Selected package is no longer available. Please refresh the page.' }, { status: 400 });
       }
 
       let unitPrice: number;

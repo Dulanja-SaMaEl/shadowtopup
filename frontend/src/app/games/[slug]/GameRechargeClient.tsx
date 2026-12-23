@@ -5,18 +5,23 @@ import PlayerVerificationForm from '@/components/PlayerVerificationForm';
 import PackageSelector from '@/components/PackageSelector';
 import CustomerReviewsSection from '@/components/CustomerReviewsSection';
 import { Package, UserRole } from '@/types/database';
-import { Gamepad2, ShieldCheck, CheckCircle2, RefreshCw } from 'lucide-react';
-import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
+import { Gamepad2, ShieldCheck, CheckCircle2, RefreshCw, AlertTriangle } from 'lucide-react';
 
-const mockPackages: Package[] = OFFICIAL_GARENA_PACKAGES;
-
-export default function GameRechargeClient({ slug }: { slug: string }) {
+export default function GameRechargeClient({
+  slug,
+  initialPackages = [],
+}: {
+  slug: string;
+  initialPackages?: Package[];
+}) {
   const [verifiedPlayer, setVerifiedPlayer] = useState<{
     uid: string;
     nickname: string;
   } | null>(null);
 
-  const [packagesList, setPackagesList] = useState<Package[]>(mockPackages);
+  const [packagesList, setPackagesList] = useState<Package[]>(initialPackages);
+  const [packagesLoading, setPackagesLoading] = useState<boolean>(initialPackages.length === 0);
+  const [packagesError, setPackagesError] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<UserRole | undefined>(undefined);
   const [restockAlert, setRestockAlert] = useState<{
     enabled: boolean;
@@ -54,18 +59,33 @@ export default function GameRechargeClient({ slug }: { slug: string }) {
     loadUserData();
   }, []);
 
-  useEffect(() => {
-    async function fetchDbPackages() {
+  const fetchDbPackages = async (retries = 2) => {
+    setPackagesError(null);
+    if (packagesList.length === 0) setPackagesLoading(true);
+    for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         const res = await fetch('/api/packages', { cache: 'no-store' });
         const data = await res.json();
-        if (data.success && data.packages && data.packages.length > 0) {
+        if (res.ok && data.success && Array.isArray(data.packages)) {
           setPackagesList(data.packages as Package[]);
+          setPackagesLoading(false);
+          setPackagesError(null);
+          return;
         }
-      } catch (e) {
-        // Use fallback package list
+      } catch {
+        // retry on transient slow-mobile error
+      }
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
       }
     }
+    setPackagesLoading(false);
+    if (packagesList.length === 0) {
+      setPackagesError('Could not load live packages on this connection. Please tap Retry.');
+    }
+  };
+
+  useEffect(() => {
     fetchDbPackages();
 
     async function fetchRestockAlert() {
@@ -168,13 +188,37 @@ export default function GameRechargeClient({ slug }: { slug: string }) {
       />
 
       {/* Step 2: Package Selection & Checkout */}
-      <PackageSelector
-        packages={packagesList}
-        userRole={userRole}
-        verifiedPlayerUid={verifiedPlayer?.uid}
-        verifiedPlayerNickname={verifiedPlayer?.nickname}
-        isRestocking={isRestocking}
-      />
+      {packagesLoading && packagesList.length === 0 ? (
+        <div className="p-6 rounded-2xl bg-[#110e24] border border-purple-950/60 space-y-4">
+          <div className="h-5 w-52 rounded-lg bg-slate-800/80 animate-pulse" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="h-28 rounded-xl bg-slate-900/70 border border-slate-800/60 animate-pulse" />
+            ))}
+          </div>
+        </div>
+      ) : packagesError && packagesList.length === 0 ? (
+        <div className="p-6 rounded-2xl bg-[#141229] border border-amber-500/40 text-center space-y-3">
+          <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto" />
+          <p className="text-sm font-bold text-white">{packagesError}</p>
+          <button
+            type="button"
+            onClick={() => fetchDbPackages(2)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold uppercase tracking-wider transition-all"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry Loading Packages
+          </button>
+        </div>
+      ) : (
+        <PackageSelector
+          packages={packagesList}
+          userRole={userRole}
+          verifiedPlayerUid={verifiedPlayer?.uid}
+          verifiedPlayerNickname={verifiedPlayer?.nickname}
+          isRestocking={isRestocking}
+        />
+      )}
 
       {/* Customer Reviews & Ratings */}
       <CustomerReviewsSection />

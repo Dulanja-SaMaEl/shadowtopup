@@ -304,8 +304,18 @@ export async function POST(request: NextRequest) {
         }, { status: 400 });
       }
 
-      const { data: allDbPackages } = await adminSupabase.from('packages').select('*');
-      const catalog = allDbPackages && allDbPackages.length > 0 ? allDbPackages : OFFICIAL_GARENA_PACKAGES;
+      const { data: allDbPackages, error: pkgFetchErr } = await adminSupabase
+        .from('packages')
+        .select('*')
+        .eq('is_active', true);
+
+      if (pkgFetchErr || !allDbPackages || allDbPackages.length === 0) {
+        return NextResponse.json(
+          { success: false, message: 'Unable to load active package catalog. Please refresh and try again.' },
+          { status: 503 }
+        );
+      }
+      const catalog = allDbPackages;
 
       const userRole = authUser.role || 'normal';
       const normalizedRole = userRole.toLowerCase();
@@ -326,13 +336,12 @@ export async function POST(request: NextRequest) {
       for (const it of items) {
         const sanitizedUid = String(it.playerUid || '').replace(/[^a-zA-Z0-9_-]/g, '').trim();
         let dbPkg = catalog.find((p: any) => p.id === it.packageId) ||
-          catalog.find((p: any) => p.package_name.toLowerCase() === (it.packageName || '').toLowerCase()) ||
-          OFFICIAL_GARENA_PACKAGES.find((p: any) => p.id === it.packageId || p.package_name.toLowerCase() === (it.packageName || '').toLowerCase());
+          catalog.find((p: any) => p.package_name.toLowerCase() === (it.packageName || '').toLowerCase());
 
-        if (!dbPkg) {
+        if (!dbPkg || dbPkg.is_active === false) {
           return NextResponse.json({
             success: false,
-            message: `Package "${it.packageName || it.packageId}" not found in catalog.`,
+            message: `Package "${it.packageName || it.packageId}" is no longer available. Please refresh the page.`,
           }, { status: 400 });
         }
 
@@ -1098,17 +1107,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (!dbPackage) {
-      const fallback = OFFICIAL_GARENA_PACKAGES.find(
-        (p) => p.id === packageId || p.package_name.toLowerCase() === (packageName || '').toLowerCase()
-      );
-      if (fallback) {
-        dbPackage = fallback;
-      }
-    }
-
-    if (!dbPackage) {
       return NextResponse.json(
-        { success: false, message: 'The selected top-up package was not found in the catalog.' },
+        { success: false, message: 'The selected top-up package is no longer available. Please refresh the page.' },
         { status: 400 }
       );
     }
