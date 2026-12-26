@@ -23,9 +23,16 @@ export interface EzCashApiMerchant {
   total_verified: number;
   last_sms_at: string | null;
   last_verify_at: string | null;
+  assigned_user_id: string | null;
+  assigned_user_email: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PortalUserLinkEntry {
+  user_id: string | null;
+  email: string | null;
 }
 
 export interface EzCashApiReceipt {
@@ -87,10 +94,16 @@ function isMissingTableError(err: any): boolean {
 function isMissingColumnError(err: any): boolean {
   const code = String(err?.code || '');
   const msg = String(err?.message || '').toLowerCase();
-  return code === '42703' || code === 'PGRST204' || (msg.includes('source_mode') && msg.includes('column'));
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    msg.includes('source_mode') ||
+    msg.includes('assigned_user_id') ||
+    msg.includes('assigned_user_email')
+  );
 }
 
-function normalizeMerchant(row: any): EzCashApiMerchant {
+function normalizeMerchant(row: any, linkMap?: Record<string, PortalUserLinkEntry>): EzCashApiMerchant {
   const rawMode = row?.source_mode;
   const cleanNum = String(row?.ezcash_number || '').replace(/\D/g, '');
   const siteNum = SITE_EZCASH_NUMBER.replace(/\D/g, '');
@@ -103,11 +116,68 @@ function normalizeMerchant(row: any): EzCashApiMerchant {
       ? 'shared_site_feed'
       : 'sms_forwarder';
 
+  const link = row?.id && linkMap ? linkMap[row.id] : undefined;
+  const assignedUserId =
+    row?.assigned_user_id !== undefined && row?.assigned_user_id !== null
+      ? String(row.assigned_user_id)
+      : link?.user_id || null;
+  const assignedUserEmail =
+    row?.assigned_user_email !== undefined && row?.assigned_user_email !== null
+      ? String(row.assigned_user_email).trim().toLowerCase()
+      : link?.email
+      ? String(link.email).trim().toLowerCase()
+      : null;
+
   return {
     ...row,
     source_mode: inferredMode,
     ezcash_number: row?.ezcash_number || (inferredMode === 'shared_site_feed' ? SITE_EZCASH_NUMBER : null),
+    assigned_user_id: assignedUserId,
+    assigned_user_email: assignedUserEmail,
   } as EzCashApiMerchant;
+}
+
+async function readPortalUserLinksMap(supabase: SupabaseClient | null): Promise<Record<string, PortalUserLinkEntry>> {
+  if (!supabase) return {};
+  try {
+    const { data, error } = await supabase
+      .from('pricing_settings')
+      .select('setting_value')
+      .eq('setting_key', 'ezcash_portal_user_links')
+      .maybeSingle();
+    if (!error && data?.setting_value && typeof data.setting_value === 'object' && !Array.isArray(data.setting_value)) {
+      return data.setting_value as Record<string, PortalUserLinkEntry>;
+    }
+  } catch {}
+  return {};
+}
+
+async function upsertPortalUserLink(
+  supabase: SupabaseClient | null,
+  merchantId: string,
+  link: PortalUserLinkEntry | null
+): Promise<void> {
+  if (!supabase || !merchantId) return;
+  try {
+    const current = await readPortalUserLinksMap(supabase);
+    const next = { ...current };
+    if (!link || (!link.user_id && !link.email)) {
+      delete next[merchantId];
+    } else {
+      next[merchantId] = {
+        user_id: link.user_id ? String(link.user_id).trim() : null,
+        email: link.email ? String(link.email).trim().toLowerCase() : null,
+      };
+    }
+    await supabase.from('pricing_settings').upsert(
+      {
+        setting_key: 'ezcash_portal_user_links',
+        setting_value: next,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'setting_key' }
+    );
+  } catch {}
 }
 
 export function generateMerchantApiKey(): string {
@@ -153,36 +223,55 @@ async function writeFallback<T>(supabase: SupabaseClient | null, key: string, li
 
 export async function listEzCashMerchants(): Promise<{ merchants: EzCashApiMerchant[]; storageMode: 'sql' | 'fallback' }> {
   const supabase = getAdminSupabase();
+  const linkMap = await readPortalUserLinksMap(supabase);
   if (supabase) {
     const { data, error } = await supabase
       .from('ezcash_api_merchants')
       .select('*')
       .order('created_at', { ascending: false });
     if (!error && data) {
-      return { merchants: data.map(normalizeMerchant), storageMode: 'sql' };
+      return { merchants: data.map((row) => normalizeMerchant(row, linkMap)), storageMode: 'sql' };
     }
     if (error && !isMissingTableError(error)) {
       console.error('[EzCashPartner] listMerchants error:', error.message);
     }
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb.map(normalizeMerchant);
+  inMemoryMerchants = fb.map((row) => normalizeMerchant(row, linkMap));
   return { merchants: inMemoryMerchants, storageMode: 'fallback' };
+}
+
+export async function getMerchantsByAssignedUser(
+  userId: string,
+  email?: string | null
+): Promise<EzCashApiMerchant[]> {
+  const cleanUid = String(userId || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanUid && !cleanEmail) return [];
+  const { merchants } = await listEzCashMerchants();
+  return merchants.filter((m) => {
+    const uidMatch = Boolean(cleanUid && m.assigned_user_id && m.assigned_user_id === cleanUid);
+    const emailMatch = Boolean(
+      cleanEmail && m.assigned_user_email && m.assigned_user_email.toLowerCase() === cleanEmail
+    );
+    return uidMatch || emailMatch;
+  });
 }
 
 export async function getMerchantById(id: string): Promise<EzCashApiMerchant | null> {
   const supabase = getAdminSupabase();
+  const linkMap = await readPortalUserLinksMap(supabase);
   if (supabase) {
     const { data, error } = await supabase
       .from('ezcash_api_merchants')
       .select('*')
       .eq('id', id)
       .maybeSingle();
-    if (!error) return data ? normalizeMerchant(data) : null;
+    if (!error) return data ? normalizeMerchant(data, linkMap) : null;
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb.map(normalizeMerchant);
+  inMemoryMerchants = fb.map((row) => normalizeMerchant(row, linkMap));
   return inMemoryMerchants.find((m) => m.id === id) || null;
 }
 
@@ -200,7 +289,7 @@ export async function getMerchantByApiKey(apiKey: string): Promise<EzCashApiMerc
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb.map(normalizeMerchant);
+  inMemoryMerchants = fb.map((row) => normalizeMerchant(row));
   return inMemoryMerchants.find((m) => m.api_key === clean) || null;
 }
 
@@ -218,7 +307,7 @@ export async function getMerchantByIngestToken(token: string): Promise<EzCashApi
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb.map(normalizeMerchant);
+  inMemoryMerchants = fb.map((row) => normalizeMerchant(row));
   return inMemoryMerchants.find((m) => m.ingest_token === clean) || null;
 }
 
@@ -230,6 +319,8 @@ export async function createEzCashMerchant(input: {
   monthlyFeeLkr?: number;
   expiresAt?: string | null;
   allowAnySender?: boolean;
+  assignedUserId?: string | null;
+  assignedUserEmail?: string | null;
   notes?: string | null;
 }): Promise<EzCashApiMerchant> {
   const nowIso = new Date().toISOString();
@@ -240,6 +331,9 @@ export async function createEzCashMerchant(input: {
       : input.ezcashNumber
       ? input.ezcashNumber.trim().slice(0, 24)
       : null;
+
+  const assignedUid = input.assignedUserId ? String(input.assignedUserId).trim() : null;
+  const assignedEmail = input.assignedUserEmail ? String(input.assignedUserEmail).trim().toLowerCase() : null;
 
   const record: EzCashApiMerchant = {
     id: crypto.randomUUID(),
@@ -257,20 +351,37 @@ export async function createEzCashMerchant(input: {
     total_verified: 0,
     last_sms_at: null,
     last_verify_at: null,
+    assigned_user_id: assignedUid,
+    assigned_user_email: assignedEmail,
     notes: input.notes ? input.notes.trim().slice(0, 300) : null,
     created_at: nowIso,
     updated_at: nowIso,
   };
 
   const supabase = getAdminSupabase();
+  if (assignedUid || assignedEmail) {
+    await upsertPortalUserLink(supabase, record.id, { user_id: assignedUid, email: assignedEmail });
+  }
   if (supabase) {
     const { data, error } = await supabase.from('ezcash_api_merchants').insert([record]).select().single();
     if (!error && data) return normalizeMerchant(data);
     if (error && isMissingColumnError(error)) {
-      // Retry without source_mode column if SQL migration hasn't been upgraded yet
-      const { source_mode: _omit, ...withoutMode } = record;
-      const retry = await supabase.from('ezcash_api_merchants').insert([withoutMode]).select().single();
-      if (!retry.error && retry.data) return normalizeMerchant({ ...retry.data, source_mode: mode });
+      // Retry without newer optional columns if SQL migration hasn't been upgraded yet
+      const {
+        source_mode: _omitMode,
+        assigned_user_id: _omitUid,
+        assigned_user_email: _omitEmail,
+        ...withoutOptional
+      } = record;
+      const retry = await supabase.from('ezcash_api_merchants').insert([withoutOptional]).select().single();
+      if (!retry.error && retry.data) {
+        return normalizeMerchant({
+          ...retry.data,
+          source_mode: mode,
+          assigned_user_id: assignedUid,
+          assigned_user_email: assignedEmail,
+        });
+      }
     }
     if (error && !isMissingTableError(error)) {
       throw new Error(error.message);
@@ -294,6 +405,13 @@ export async function updateEzCashMerchant(
   }
 
   const supabase = getAdminSupabase();
+  if ('assigned_user_id' in patch || 'assigned_user_email' in patch) {
+    await upsertPortalUserLink(supabase, id, {
+      user_id: patch.assigned_user_id ?? null,
+      email: patch.assigned_user_email ?? null,
+    });
+  }
+  const linkMap = await readPortalUserLinksMap(supabase);
   if (supabase) {
     const { data, error } = await supabase
       .from('ezcash_api_merchants')
@@ -301,16 +419,31 @@ export async function updateEzCashMerchant(
       .eq('id', id)
       .select()
       .maybeSingle();
-    if (!error && data) return normalizeMerchant(data);
+    if (!error && data) return normalizeMerchant(data, linkMap);
     if (error && isMissingColumnError(error)) {
-      const { source_mode: _omit, ...withoutMode } = patch;
+      const {
+        source_mode: _omitMode,
+        assigned_user_id: _omitUid,
+        assigned_user_email: _omitEmail,
+        ...withoutOptional
+      } = patch;
       const retry = await supabase
         .from('ezcash_api_merchants')
-        .update(withoutMode)
+        .update(withoutOptional)
         .eq('id', id)
         .select()
         .maybeSingle();
-      if (!retry.error && retry.data) return normalizeMerchant({ ...retry.data, source_mode: updates.source_mode });
+      if (!retry.error && retry.data) {
+        return normalizeMerchant(
+          {
+            ...retry.data,
+            ...(updates.source_mode ? { source_mode: updates.source_mode } : {}),
+            ...('assigned_user_id' in patch ? { assigned_user_id: patch.assigned_user_id } : {}),
+            ...('assigned_user_email' in patch ? { assigned_user_email: patch.assigned_user_email } : {}),
+          },
+          linkMap
+        );
+      }
     }
     if (error && !isMissingTableError(error)) {
       console.error('[EzCashPartner] updateMerchant error:', error.message);
@@ -336,6 +469,7 @@ export async function updateEzCashMerchant(
 
 export async function deleteEzCashMerchant(id: string): Promise<boolean> {
   const supabase = getAdminSupabase();
+  await upsertPortalUserLink(supabase, id, null);
   if (supabase) {
     const { error } = await supabase.from('ezcash_api_merchants').delete().eq('id', id);
     if (!error) return true;
@@ -352,6 +486,38 @@ export async function deleteEzCashMerchant(id: string): Promise<boolean> {
   inMemoryReceipts = nextR;
   await writeFallback(supabase, 'ezcash_partner_receipts_store', nextR);
   return true;
+}
+
+export async function listAllEzCashReceiptsForMerchant(merchantId: string): Promise<EzCashApiReceipt[]> {
+  const supabase = getAdminSupabase();
+  if (supabase) {
+    const all: EzCashApiReceipt[] = [];
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('ezcash_api_receipts')
+        .select('*')
+        .eq('merchant_id', merchantId)
+        .order('created_at', { ascending: false })
+        .range(from, from + 999);
+      if (error) {
+        if (!isMissingTableError(error)) {
+          console.error('[EzCashPartner] listAllReceipts error:', error.message);
+          return all;
+        }
+        break;
+      }
+      if (!data || data.length === 0) break;
+      all.push(...(data as EzCashApiReceipt[]));
+      if (data.length < 1000) return all;
+      from += 1000;
+    }
+    if (all.length > 0) return all;
+  }
+
+  const fb = await readFallback(supabase, 'ezcash_partner_receipts_store', inMemoryReceipts);
+  inMemoryReceipts = fb;
+  return fb.filter((r) => r.merchant_id === merchantId);
 }
 
 export async function listEzCashReceipts(merchantId?: string, limit: number = 200): Promise<EzCashApiReceipt[]> {

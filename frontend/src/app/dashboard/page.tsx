@@ -95,6 +95,7 @@ export default function UserDashboardPage() {
     type: 'success' | 'pending' | 'cancel' | 'error';
     message: string;
   } | null>(null);
+  const [ezCashPortalMerchants, setEzCashPortalMerchants] = useState<{ id: string; name: string; total_verified: number }[]>([]);
 
   const supabase = createClient();
 
@@ -114,6 +115,16 @@ export default function UserDashboardPage() {
 
         const res = await fetch('/api/user/orders');
         const json = await res.json();
+
+        // Check silently if this site user has an assigned Read-Only eZ Cash API Partner Portal
+        fetch('/api/ezcash-portal?range=today', { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((pData) => {
+            if (pData?.success && pData?.authorized && Array.isArray(pData.merchants)) {
+              setEzCashPortalMerchants(pData.merchants);
+            }
+          })
+          .catch(() => {});
 
         if (json.success && json.user) {
           const userEmail = (json.user.email || authUser?.email || '').toUpperCase();
@@ -593,6 +604,29 @@ export default function UserDashboardPage() {
             </div>
             <Link href="/admin/dashboard" className="w-full sm:w-auto text-center px-6 py-2.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs uppercase rounded-xl transition-all shadow-lg shadow-purple-600/30 shrink-0">
               GO TO ADMIN PANEL
+            </Link>
+          </div>
+        )}
+
+        {/* eZ Cash API Partner Portal Quick Access Bar (only shown to assigned API partner users) */}
+        {ezCashPortalMerchants.length > 0 && (
+          <div className="bg-emerald-950/40 border border-emerald-500/40 p-5 sm:p-6 rounded-3xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
+              <div>
+                <h4 className="text-sm font-bold text-white uppercase">
+                  eZ CASH API PARTNER PORTAL ({ezCashPortalMerchants.map((m) => m.name).join(', ')})
+                </h4>
+                <p className="text-xs text-emerald-300/90 font-mono">
+                  View, filter, sort &amp; export CSV of your verified Dialog eZ Cash receipts (read-only).
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/ezcash-portal"
+              className="w-full sm:w-auto text-center px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase rounded-xl transition-all shadow-lg shadow-emerald-600/30 shrink-0"
+            >
+              OPEN eZ CASH PORTAL
             </Link>
           </div>
         )}

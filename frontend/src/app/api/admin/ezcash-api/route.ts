@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { requireAdmin } from '@/lib/authGuard';
 import {
   createEzCashMerchant,
@@ -32,6 +33,31 @@ export async function GET() {
       listEzCashReceipts(undefined, 250),
     ]);
 
+    // Load registered site users for assigning read-only Portal Access
+    let siteUsers: { id: string; name: string; email: string; role: string }[] = [];
+    try {
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (supabaseUrl && supabaseKey) {
+        const sb = createAdminClient(supabaseUrl, supabaseKey);
+        const { data: profs } = await sb
+          .from('profiles')
+          .select('id, name, email, role')
+          .order('email', { ascending: true })
+          .limit(500);
+        if (profs) {
+          siteUsers = profs
+            .filter((p: any) => p.email)
+            .map((p: any) => ({
+              id: String(p.id),
+              name: String(p.name || p.email).trim(),
+              email: String(p.email).trim().toLowerCase(),
+              role: String(p.role || 'normal'),
+            }));
+        }
+      }
+    } catch {}
+
     const activeMerchants = merchants.filter((m) => m.is_active && !isMerchantExpired(m));
     const monthlyRecurringLkr = activeMerchants.reduce((sum, m) => sum + Number(m.monthly_fee_lkr || 0), 0);
     const totalIngested = merchants.reduce((sum, m) => sum + Number(m.total_ingested || 0), 0);
@@ -44,6 +70,7 @@ export async function GET() {
         siteEzCashNumber: SITE_EZCASH_NUMBER,
         merchants,
         receipts,
+        siteUsers,
         stats: {
           totalMerchants: merchants.length,
           activeMerchants: activeMerchants.length,
@@ -96,6 +123,8 @@ export async function POST(request: NextRequest) {
         monthlyFeeLkr: Number(body.monthlyFeeLkr ?? 2500),
         expiresAt,
         allowAnySender: Boolean(body.allowAnySender),
+        assignedUserId: body.assignedUserId || null,
+        assignedUserEmail: body.assignedUserEmail || null,
         notes: body.notes || null,
       });
 
@@ -158,10 +187,36 @@ export async function POST(request: NextRequest) {
         }
       }
       if (typeof body.allowAnySender === 'boolean') patch.allow_any_sender = body.allowAnySender;
+      if (body.assignedUserId !== undefined) patch.assigned_user_id = body.assignedUserId ? String(body.assignedUserId).trim() : null;
+      if (body.assignedUserEmail !== undefined) patch.assigned_user_email = body.assignedUserEmail ? String(body.assignedUserEmail).trim().toLowerCase() : null;
       if (body.notes !== undefined) patch.notes = body.notes ? String(body.notes).trim().slice(0, 300) : null;
 
       const updated = await updateEzCashMerchant(id, patch);
       return NextResponse.json({ success: true, message: 'Client updated.', merchant: updated });
+    }
+
+    if (action === 'assign_user') {
+      const id = String(body.merchantId || '').trim();
+      const merchant = await getMerchantById(id);
+      if (!merchant) {
+        return NextResponse.json({ success: false, message: 'Merchant not found.' }, { status: 404 });
+      }
+      const assignedUserId = body.assignedUserId ? String(body.assignedUserId).trim() : null;
+      const assignedUserEmail = body.assignedUserEmail
+        ? String(body.assignedUserEmail).trim().toLowerCase()
+        : null;
+
+      const updated = await updateEzCashMerchant(id, {
+        assigned_user_id: assignedUserId,
+        assigned_user_email: assignedUserEmail,
+      });
+      return NextResponse.json({
+        success: true,
+        message: assignedUserEmail
+          ? `Assigned "${assignedUserEmail}" to "${merchant.name}" read-only portal.`
+          : `Removed portal user assignment from "${merchant.name}".`,
+        merchant: updated,
+      });
     }
 
     if (action === 'rotate_keys') {

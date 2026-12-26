@@ -24,8 +24,17 @@ import {
   CalendarPlus,
   Terminal,
   Database,
+  UserCheck,
+  ExternalLink,
 } from 'lucide-react';
 import type { EzCashApiMerchant, EzCashApiReceipt, EzCashSourceMode } from '@/lib/ezcashPartnerStore';
+
+interface SiteUserOption {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+}
 
 interface AdminStats {
   totalMerchants: number;
@@ -47,6 +56,7 @@ export default function AdminEzCashApiPage() {
   const [siteEzCashNumber, setSiteEzCashNumber] = useState('0765604635');
   const [merchants, setMerchants] = useState<EzCashApiMerchant[]>([]);
   const [receipts, setReceipts] = useState<EzCashApiReceipt[]>([]);
+  const [siteUsers, setSiteUsers] = useState<SiteUserOption[]>([]);
   const [stats, setStats] = useState<AdminStats>({
     totalMerchants: 0,
     activeMerchants: 0,
@@ -68,6 +78,7 @@ export default function AdminEzCashApiPage() {
   const [newNumber, setNewNumber] = useState('');
   const [newFee, setNewFee] = useState('2500');
   const [newDays, setNewDays] = useState('30');
+  const [newAssignedUserId, setNewAssignedUserId] = useState('');
   const [newNotes, setNewNotes] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -110,6 +121,7 @@ export default function AdminEzCashApiPage() {
         const mList = Array.isArray(data.merchants) ? data.merchants : [];
         setMerchants(mList);
         setReceipts(Array.isArray(data.receipts) ? data.receipts : []);
+        if (Array.isArray(data.siteUsers)) setSiteUsers(data.siteUsers);
         if (data.stats) setStats(data.stats);
         if (mList.length > 0 && !selectedMerchantId) {
           setSelectedMerchantId(mList[0].id);
@@ -139,6 +151,7 @@ export default function AdminEzCashApiPage() {
     setCreating(true);
     setBanner(null);
     try {
+      const selectedUser = siteUsers.find((u) => u.id === newAssignedUserId) || null;
       const res = await fetch('/api/admin/ezcash-api', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -150,6 +163,8 @@ export default function AdminEzCashApiPage() {
           ezcashNumber: newSourceMode === 'shared_site_feed' ? siteEzCashNumber : newNumber.trim() || null,
           monthlyFeeLkr: Number(newFee) || 2500,
           durationDays: Number(newDays) || 30,
+          assignedUserId: selectedUser?.id || null,
+          assignedUserEmail: selectedUser?.email || null,
           notes: newNotes.trim() || null,
         }),
       });
@@ -160,6 +175,7 @@ export default function AdminEzCashApiPage() {
         setNewName('');
         setNewContact('');
         setNewNumber('');
+        setNewAssignedUserId('');
         setNewNotes('');
         setSelectedMerchantId(data.merchant.id);
         await loadData(true);
@@ -645,6 +661,59 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                         title="Delete Client"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Customer-Only Read-Only Portal User Assignment */}
+                  <div className="p-3.5 rounded-xl bg-[#080711] border border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] font-mono uppercase text-emerald-300 font-bold flex items-center gap-1.5">
+                        <UserCheck className="w-3.5 h-3.5" /> Read-Only Partner Portal Login (/ezcash-portal)
+                      </span>
+                      <p className="text-[11px] font-mono text-slate-400">
+                        {m.assigned_user_email ? (
+                          <>
+                            Assigned site user: <b className="text-white">{m.assigned_user_email}</b> — can view, sort &amp; export only this bot&apos;s verified receipts.
+                          </>
+                        ) : (
+                          'Assign a registered Shadow Store user so they can log in and view their verified receipts.'
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <select
+                        disabled={isBusy}
+                        value={m.assigned_user_id || ''}
+                        onChange={(e) => {
+                          const uid = e.target.value;
+                          const usr = siteUsers.find((u) => u.id === uid) || null;
+                          runMerchantAction(m.id, {
+                            action: 'assign_user',
+                            assignedUserId: usr?.id || null,
+                            assignedUserEmail: usr?.email || null,
+                          });
+                        }}
+                        aria-label={`Assign portal user for ${m.name}`}
+                        className="px-3 py-1.5 rounded-lg bg-[#110e24] border border-purple-900/70 text-[11px] font-mono text-white focus:outline-none focus:border-emerald-400 max-w-[260px]"
+                      >
+                        <option value="">-- No Portal User Assigned --</option>
+                        {siteUsers.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.email} ({u.name})
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => copyText(`portal-${m.id}`, `${appOrigin}/ezcash-portal`)}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-mono font-bold flex items-center gap-1"
+                        title="Copy Customer Portal URL"
+                      >
+                        {copiedKey === `portal-${m.id}` ? <Check className="w-3.5 h-3.5" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                        {copiedKey === `portal-${m.id}` ? 'Copied Link' : 'Portal Link'}
                       </button>
                     </div>
                   </div>
@@ -1192,6 +1261,24 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#080711] border border-purple-950/70 font-mono text-white"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                  Assign Shadow Store User for Portal Access (Optional)
+                </label>
+                <select
+                  value={newAssignedUserId}
+                  onChange={(e) => setNewAssignedUserId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#080711] border border-purple-950/70 font-mono text-white"
+                >
+                  <option value="">-- Assign later --</option>
+                  {siteUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.email} ({u.name})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

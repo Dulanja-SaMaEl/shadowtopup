@@ -81,13 +81,14 @@ export async function middleware(request: NextRequest) {
           { status: 403 }
         );
       }
-      if (path.startsWith('/dashboard') || path.startsWith('/admin')) {
+      if (path.startsWith('/dashboard') || path.startsWith('/admin') || path.startsWith('/ezcash-portal')) {
         const bannedRedirect = NextResponse.redirect(new URL('/login?error=banned', request.url));
         bannedRedirect.cookies.set('active_session_email', '', { maxAge: 0, path: '/' });
         return bannedRedirect;
       }
     }
   }
+
   // Protect /api/admin API routes
   if (path.startsWith('/api/admin')) {
     // Allow external sync endpoint if valid sync secret is provided
@@ -128,8 +129,8 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // Protect /dashboard
-  if (path.startsWith('/dashboard')) {
+  // Protect /dashboard & /ezcash-portal
+  if (path.startsWith('/dashboard') || path.startsWith('/ezcash-portal')) {
     if (!user) {
       return NextResponse.redirect(new URL('/login', request.url));
     }
@@ -162,5 +163,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/admin/:path*', '/api/admin/:path*'],
+  matcher: ['/dashboard/:path*', '/ezcash-portal/:path*', '/admin/:path*', '/api/admin/:path*'],
 };
