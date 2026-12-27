@@ -63,6 +63,7 @@ export default function Navbar() {
   const navLinks = [
     { name: 'Home', href: '/' },
     { name: 'Games', href: '/games' },
+    { name: 'Accounts', href: '/accounts' },
     { name: 'Reseller Program', href: '/reseller' },
     { name: 'How It Works', href: '/how-it-works' },
     { name: 'About', href: '/about' },

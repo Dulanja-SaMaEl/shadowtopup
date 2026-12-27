@@ -25,6 +25,8 @@ import {
   Snowflake,
   ThumbsUp,
   KeyRound,
+  Trophy,
+  UserCheck,
 } from 'lucide-react';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -130,6 +132,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { label: 'Resellers', href: '/admin/resellers', icon: Award },
         { label: 'Users', href: '/admin/users', icon: Users },
         { label: 'FF Likes', href: '/admin/likes', icon: ThumbsUp },
+        { label: 'FF Glory', href: '/admin/glory', icon: Trophy },
+        { label: 'FF Accounts', href: '/admin/accounts', icon: UserCheck },
         { label: 'Seasonal Promo', href: '/admin/promotions', icon: Snowflake },
       ],
     },
