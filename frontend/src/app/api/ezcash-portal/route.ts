@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/authGuard';
+import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import {
   EzCashApiMerchant,
   EzCashApiReceipt,
   getMerchantsByAssignedUser,
   isMerchantExpired,
   listAllEzCashReceiptsForMerchant,
+  verifyAndClaimEzCashReceipt,
 } from '@/lib/ezcashPartnerStore';
 
 export const dynamic = 'force-dynamic';
@@ -80,6 +82,7 @@ function sanitizeMerchantSummary(m: EzCashApiMerchant) {
     total_ingested: Number(m.total_ingested || 0),
     last_verify_at: m.last_verify_at,
     last_sms_at: m.last_sms_at,
+    allow_manual_verify: m.allow_manual_verify !== false,
     api_key_masked: maskKey(m.api_key),
   };
 }
@@ -301,6 +304,132 @@ export async function GET(request: NextRequest) {
     console.error('[EzCash Portal GET Error]:', err);
     return NextResponse.json(
       { success: false, message: err?.message || 'Failed to load partner portal data.' },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * POST /api/ezcash-portal
+ * Manual eZ Cash RN Verification (Check Only / Dry Run OR Verify & Claim)
+ * strictly scoped to an active, non-expired merchant assigned to the logged-in user.
+ */
+export async function POST(request: NextRequest) {
+  try {
+    const authUser = await getAuthenticatedUser();
+    if (!authUser) {
+      return NextResponse.json(
+        { success: false, message: 'Authentication required. Please log in to continue.' },
+        { status: 401 }
+      );
+    }
+
+    const ip = getClientIp(request.headers);
+    const rl = checkRateLimit(`ezcash_portal_manual:${authUser.id}:${ip}`, 15, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          status: 'rate_limited',
+          message: `Too many verification requests. Please wait ${rl.retryAfterSeconds}s and try again.`,
+        },
+        { status: 429 }
+      );
+    }
+
+    const assignedMerchants = await getMerchantsByAssignedUser(authUser.id, authUser.email);
+    if (assignedMerchants.length === 0) {
+      return NextResponse.json(
+        { success: false, status: 'forbidden', message: 'No eZ Cash API profile is assigned to your account.' },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const requestedMerchantId = String(body.merchantId || '').trim();
+    const merchant = requestedMerchantId
+      ? assignedMerchants.find((m) => m.id === requestedMerchantId)
+      : assignedMerchants[0];
+
+    if (!merchant) {
+      return NextResponse.json(
+        { success: false, status: 'forbidden', message: 'You are not authorized for the selected API profile.' },
+        { status: 403 }
+      );
+    }
+
+    if (merchant.allow_manual_verify === false) {
+      return NextResponse.json(
+        {
+          success: false,
+          status: 'disabled',
+          message: 'Manual portal verification is disabled for your API profile. Contact Shadow Store Admin.',
+        },
+        { status: 403 }
+      );
+    }
+
+    if (!merchant.is_active) {
+      return NextResponse.json(
+        { success: false, status: 'suspended', message: 'Your API profile is currently paused.' },
+        { status: 403 }
+      );
+    }
+
+    if (isMerchantExpired(merchant)) {
+      return NextResponse.json(
+        { success: false, status: 'expired', message: 'Your API subscription has expired. Please renew with Admin.' },
+        { status: 403 }
+      );
+    }
+
+    const rawTrxId = String(body.trxId || body.transaction_id || body.rn || '').trim();
+    if (!rawTrxId || !/^[A-Za-z0-9._-]{4,64}$/.test(rawTrxId)) {
+      return NextResponse.json(
+        { success: false, status: 'error', message: 'Enter a valid eZ Cash RN / Transaction ID (4–64 characters).' },
+        { status: 400 }
+      );
+    }
+
+    const expectedAmountRaw = body.expectedAmount ?? body.expected_amount;
+    const expectedAmount =
+      expectedAmountRaw !== undefined && expectedAmountRaw !== null && String(expectedAmountRaw).trim() !== ''
+        ? Number(expectedAmountRaw)
+        : null;
+
+    if (expectedAmount !== null && (!Number.isFinite(expectedAmount) || expectedAmount < 0)) {
+      return NextResponse.json(
+        { success: false, status: 'error', message: 'Expected amount must be a valid positive number.' },
+        { status: 400 }
+      );
+    }
+
+    const dryRun = Boolean(body.dryRun === true);
+    const customRef = String(body.reference || '').trim().slice(0, 80);
+    const taggedReference = customRef ? `manual:${customRef}` : `manual_portal:${authUser.email}`;
+
+    const result = await verifyAndClaimEzCashReceipt({
+      merchant,
+      trxId: rawTrxId,
+      expectedAmount,
+      reference: taggedReference,
+      dryRun,
+    });
+
+    return NextResponse.json(
+      {
+        ...result,
+        dry_run: dryRun,
+      },
+      {
+        status: result.status === 'error' ? 400 : 200,
+        headers: { 'Cache-Control': 'no-store' },
+      }
+    );
+  } catch (err: any) {
+    console.error('[EzCash Portal Manual Verify Error]:', err);
+    return NextResponse.json(
+      { success: false, status: 'error', message: err?.message || 'Manual verification failed.' },
       { status: 500 }
     );
   }

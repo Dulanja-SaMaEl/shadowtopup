@@ -187,12 +187,30 @@ export async function POST(request: NextRequest) {
         }
       }
       if (typeof body.allowAnySender === 'boolean') patch.allow_any_sender = body.allowAnySender;
+      if (typeof body.allowManualVerify === 'boolean') patch.allow_manual_verify = body.allowManualVerify;
       if (body.assignedUserId !== undefined) patch.assigned_user_id = body.assignedUserId ? String(body.assignedUserId).trim() : null;
       if (body.assignedUserEmail !== undefined) patch.assigned_user_email = body.assignedUserEmail ? String(body.assignedUserEmail).trim().toLowerCase() : null;
       if (body.notes !== undefined) patch.notes = body.notes ? String(body.notes).trim().slice(0, 300) : null;
 
       const updated = await updateEzCashMerchant(id, patch);
       return NextResponse.json({ success: true, message: 'Client updated.', merchant: updated });
+    }
+
+    if (action === 'toggle_manual_verify') {
+      const id = String(body.merchantId || '').trim();
+      const merchant = await getMerchantById(id);
+      if (!merchant) {
+        return NextResponse.json({ success: false, message: 'Merchant not found.' }, { status: 404 });
+      }
+      const nextVal = !(merchant.allow_manual_verify !== false);
+      const updated = await updateEzCashMerchant(id, { allow_manual_verify: nextVal });
+      return NextResponse.json({
+        success: true,
+        message: nextVal
+          ? `Manual portal verification ENABLED for "${merchant.name}".`
+          : `Manual portal verification DISABLED (strictly read-only) for "${merchant.name}".`,
+        merchant: updated,
+      });
     }
 
     if (action === 'assign_user') {

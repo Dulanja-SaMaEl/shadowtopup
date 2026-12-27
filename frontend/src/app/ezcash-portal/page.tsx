@@ -23,6 +23,9 @@ import {
   KeyRound,
   Loader2,
   SlidersHorizontal,
+  AlertTriangle,
+  ScanSearch,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface PortalMerchant {
@@ -39,7 +42,28 @@ interface PortalMerchant {
   total_ingested: number;
   last_verify_at: string | null;
   last_sms_at: string | null;
+  allow_manual_verify?: boolean;
   api_key_masked: string;
+}
+
+interface ManualVerifyResponse {
+  success: boolean;
+  status: string;
+  message: string;
+  dry_run?: boolean;
+  amount?: number;
+  expected_amount?: number;
+  claimed_at?: string | null;
+  transaction?: {
+    trx_id: string;
+    amount: number;
+    currency: string;
+    sender: string | null;
+    provider: string;
+    sms_received_at: string;
+    verified_at: string;
+    reference: string | null;
+  };
 }
 
 interface PortalReceipt {
@@ -116,6 +140,13 @@ export default function EzCashPartnerPortalPage() {
   const [pageSize, setPageSize] = useState(15);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [exportingCsv, setExportingCsv] = useState(false);
+
+  // Manual RN Verification State
+  const [manualTrxId, setManualTrxId] = useState('');
+  const [manualExpectedAmt, setManualExpectedAmt] = useState('');
+  const [manualRef, setManualRef] = useState('');
+  const [manualBusyMode, setManualBusyMode] = useState<'check' | 'claim' | null>(null);
+  const [manualResult, setManualResult] = useState<ManualVerifyResponse | null>(null);
 
   const buildQueryString = useCallback(
     (overrides?: { format?: 'csv' | 'json'; customRange?: string; customStart?: string; customEnd?: string; searchVal?: string }) => {
@@ -230,6 +261,61 @@ export default function EzCashPartnerPortalPage() {
     setSort('newest');
   };
 
+  const handleManualVerify = async (dryRun: boolean) => {
+    if (!activeMerchant) return;
+    const cleanRn = manualTrxId.trim();
+    if (!cleanRn) {
+      setManualResult({
+        success: false,
+        status: 'error',
+        message: 'Please enter an eZ Cash RN / Transaction ID first.',
+      });
+      return;
+    }
+
+    setManualBusyMode(dryRun ? 'check' : 'claim');
+    setManualResult(null);
+
+    try {
+      const res = await fetch('/api/ezcash-portal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merchantId: activeMerchant.id,
+          trxId: cleanRn,
+          expectedAmount: manualExpectedAmt.trim() !== '' ? Number(manualExpectedAmt) : null,
+          reference: manualRef.trim() || undefined,
+          dryRun,
+        }),
+      });
+
+      if (res.status === 401) {
+        window.location.href = '/login';
+        return;
+      }
+
+      const data: ManualVerifyResponse = await res.json();
+      setManualResult(data);
+
+      if (data.success && !dryRun) {
+        setManualTrxId('');
+        setManualExpectedAmt('');
+        setManualRef('');
+        await loadPortal(true);
+      } else if (data.success && dryRun) {
+        await loadPortal(true);
+      }
+    } catch (err: any) {
+      setManualResult({
+        success: false,
+        status: 'error',
+        message: err?.message || 'Network error while verifying RN.',
+      });
+    } finally {
+      setManualBusyMode(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center px-4">
@@ -295,7 +381,8 @@ export default function EzCashPartnerPortalPage() {
             </Link>
             <span className="text-slate-600">/</span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-mono font-bold uppercase tracking-wider">
-              <ShieldCheck className="w-3 h-3" /> Read-Only Partner View
+              <ShieldCheck className="w-3 h-3" />{' '}
+              {activeMerchant.allow_manual_verify !== false ? 'Partner Portal • Manual Verify Enabled' : 'Read-Only Partner View'}
             </span>
           </div>
 
@@ -434,6 +521,190 @@ export default function EzCashPartnerPortalPage() {
           </div>
         </div>
       </div>
+
+      {/* Manual eZ Cash RN Verification Panel */}
+      {activeMerchant.allow_manual_verify !== false && (
+        <div className="p-5 sm:p-6 rounded-2xl bg-[#141229] border border-cyan-500/35 shadow-xl space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                <ScanSearch className="w-4 h-4 text-cyan-400" />
+                Manual eZ Cash RN Verification
+              </h2>
+              <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                Check an RN without claiming it, or <b className="text-emerald-300">Verify &amp; Claim</b> to lock it permanently across your API &amp; Shadow Store.
+              </p>
+            </div>
+            {!activeMerchant.is_active && (
+              <span className="px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[10px] font-mono font-bold uppercase inline-flex items-center gap-1">
+                <ShieldAlert className="w-3 h-3" />
+                {activeMerchant.expired ? 'Subscription Expired' : 'API Paused'}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+            <div className="lg:col-span-4">
+              <label className="block text-[10px] font-mono uppercase text-slate-400 mb-1">
+                eZ Cash RN / Transaction ID *
+              </label>
+              <input
+                type="text"
+                value={manualTrxId}
+                onChange={(e) => setManualTrxId(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleManualVerify(true);
+                  }
+                }}
+                disabled={!activeMerchant.is_active || manualBusyMode !== null}
+                placeholder="e.g. 20261227123456"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 disabled:opacity-50 min-h-[44px]"
+              />
+            </div>
+
+            <div className="lg:col-span-2">
+              <label className="block text-[10px] font-mono uppercase text-slate-400 mb-1">
+                Min Amount (LKR)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={manualExpectedAmt}
+                onChange={(e) => setManualExpectedAmt(e.target.value)}
+                disabled={!activeMerchant.is_active || manualBusyMode !== null}
+                placeholder="Optional"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 disabled:opacity-50 min-h-[44px]"
+              />
+            </div>
+
+            <div className="lg:col-span-3">
+              <label className="block text-[10px] font-mono uppercase text-slate-400 mb-1">
+                Customer / Order Note
+              </label>
+              <input
+                type="text"
+                value={manualRef}
+                onChange={(e) => setManualRef(e.target.value)}
+                disabled={!activeMerchant.is_active || manualBusyMode !== null}
+                placeholder="e.g. WhatsApp 077xxxx (Optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0e0c1f] border border-slate-800 text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 disabled:opacity-50 min-h-[44px]"
+              />
+            </div>
+
+            <div className="lg:col-span-3 flex items-end gap-2">
+              <button
+                type="button"
+                disabled={!activeMerchant.is_active || manualBusyMode !== null}
+                onClick={() => handleManualVerify(true)}
+                className="flex-1 px-3 py-2.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/45 text-cyan-200 text-xs font-mono font-bold inline-flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 min-h-[44px]"
+                title="Check if RN is valid & available without locking it"
+              >
+                {manualBusyMode === 'check' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Search className="w-3.5 h-3.5" />
+                )}
+                Check Only
+              </button>
+
+              <button
+                type="button"
+                disabled={!activeMerchant.is_active || manualBusyMode !== null}
+                onClick={() => handleManualVerify(false)}
+                className="flex-1 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-bold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-600/25 transition-all disabled:opacity-50 min-h-[44px]"
+                title="Verify RN and permanently claim/lock it in your ledger"
+              >
+                {manualBusyMode === 'claim' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                Verify &amp; Claim
+              </button>
+            </div>
+          </div>
+
+          {manualResult && (
+            <div
+              className={`p-4 rounded-xl border text-xs font-mono space-y-2 ${
+                manualResult.success
+                  ? manualResult.dry_run
+                    ? 'bg-cyan-500/10 border-cyan-500/40 text-cyan-200'
+                    : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200'
+                  : manualResult.status === 'already_used' || manualResult.status === 'amount_mismatch'
+                  ? 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+                  : 'bg-rose-500/10 border-rose-500/40 text-rose-200'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2 font-bold">
+                  {manualResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {manualResult.success
+                      ? manualResult.dry_run
+                        ? 'VALID — CHECK ONLY (NOT CLAIMED YET)'
+                        : 'VERIFIED & CLAIMED (LOCKED)'
+                      : manualResult.status.replace(/_/g, ' ').toUpperCase()}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setManualResult(null)}
+                  className="text-slate-400 hover:text-white"
+                  aria-label="Dismiss result"
+                >
+                  <XCircle className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-[11px] opacity-90">{manualResult.message}</p>
+
+              {manualResult.transaction && (
+                <div className="pt-2 border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">RN Number</span>
+                    <span className="text-white font-bold">{manualResult.transaction.trx_id}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Verified Amount</span>
+                    <span className="text-emerald-300 font-bold">
+                      LKR {Number(manualResult.transaction.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Sender</span>
+                    <span className="text-white">{manualResult.transaction.sender || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">SMS Received (SL)</span>
+                    <span className="text-slate-200">{formatColomboTime(manualResult.transaction.sms_received_at)}</span>
+                  </div>
+                </div>
+              )}
+
+              {manualResult.success && manualResult.dry_run && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    disabled={manualBusyMode !== null}
+                    onClick={() => handleManualVerify(false)}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Claim &amp; Lock This RN Now
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Filters, Date Range & Sorting Toolbar */}
       <div className="p-5 rounded-2xl bg-[#141229] border border-purple-950/50 space-y-4">

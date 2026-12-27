@@ -25,6 +25,7 @@ export interface EzCashApiMerchant {
   last_verify_at: string | null;
   assigned_user_id: string | null;
   assigned_user_email: string | null;
+  allow_manual_verify: boolean;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -33,6 +34,7 @@ export interface EzCashApiMerchant {
 export interface PortalUserLinkEntry {
   user_id: string | null;
   email: string | null;
+  allow_manual_verify?: boolean;
 }
 
 export interface EzCashApiReceipt {
@@ -99,7 +101,8 @@ function isMissingColumnError(err: any): boolean {
     code === 'PGRST204' ||
     msg.includes('source_mode') ||
     msg.includes('assigned_user_id') ||
-    msg.includes('assigned_user_email')
+    msg.includes('assigned_user_email') ||
+    msg.includes('allow_manual_verify')
   );
 }
 
@@ -128,12 +131,20 @@ function normalizeMerchant(row: any, linkMap?: Record<string, PortalUserLinkEntr
       ? String(link.email).trim().toLowerCase()
       : null;
 
+  const allowManualVerify =
+    typeof row?.allow_manual_verify === 'boolean'
+      ? row.allow_manual_verify
+      : typeof link?.allow_manual_verify === 'boolean'
+      ? link.allow_manual_verify
+      : true; // Enabled by default for assigned API users (Admin can toggle OFF per client)
+
   return {
     ...row,
     source_mode: inferredMode,
     ezcash_number: row?.ezcash_number || (inferredMode === 'shared_site_feed' ? SITE_EZCASH_NUMBER : null),
     assigned_user_id: assignedUserId,
     assigned_user_email: assignedUserEmail,
+    allow_manual_verify: allowManualVerify,
   } as EzCashApiMerchant;
 }
 
@@ -155,19 +166,27 @@ async function readPortalUserLinksMap(supabase: SupabaseClient | null): Promise<
 async function upsertPortalUserLink(
   supabase: SupabaseClient | null,
   merchantId: string,
-  link: PortalUserLinkEntry | null
+  link: Partial<PortalUserLinkEntry> | null
 ): Promise<void> {
   if (!supabase || !merchantId) return;
   try {
     const current = await readPortalUserLinksMap(supabase);
     const next = { ...current };
-    if (!link || (!link.user_id && !link.email)) {
+    if (link === null) {
       delete next[merchantId];
     } else {
-      next[merchantId] = {
-        user_id: link.user_id ? String(link.user_id).trim() : null,
-        email: link.email ? String(link.email).trim().toLowerCase() : null,
+      const prev = current[merchantId] || { user_id: null, email: null, allow_manual_verify: true };
+      const merged: PortalUserLinkEntry = {
+        user_id: 'user_id' in link ? (link.user_id ? String(link.user_id).trim() : null) : prev.user_id,
+        email: 'email' in link ? (link.email ? String(link.email).trim().toLowerCase() : null) : prev.email,
+        allow_manual_verify:
+          typeof link.allow_manual_verify === 'boolean'
+            ? link.allow_manual_verify
+            : typeof prev.allow_manual_verify === 'boolean'
+            ? prev.allow_manual_verify
+            : true,
       };
+      next[merchantId] = merged;
     }
     await supabase.from('pricing_settings').upsert(
       {
@@ -319,6 +338,7 @@ export async function createEzCashMerchant(input: {
   monthlyFeeLkr?: number;
   expiresAt?: string | null;
   allowAnySender?: boolean;
+  allowManualVerify?: boolean;
   assignedUserId?: string | null;
   assignedUserEmail?: string | null;
   notes?: string | null;
@@ -334,6 +354,7 @@ export async function createEzCashMerchant(input: {
 
   const assignedUid = input.assignedUserId ? String(input.assignedUserId).trim() : null;
   const assignedEmail = input.assignedUserEmail ? String(input.assignedUserEmail).trim().toLowerCase() : null;
+  const allowManualVerify = typeof input.allowManualVerify === 'boolean' ? input.allowManualVerify : true;
 
   const record: EzCashApiMerchant = {
     id: crypto.randomUUID(),
@@ -353,15 +374,18 @@ export async function createEzCashMerchant(input: {
     last_verify_at: null,
     assigned_user_id: assignedUid,
     assigned_user_email: assignedEmail,
+    allow_manual_verify: allowManualVerify,
     notes: input.notes ? input.notes.trim().slice(0, 300) : null,
     created_at: nowIso,
     updated_at: nowIso,
   };
 
   const supabase = getAdminSupabase();
-  if (assignedUid || assignedEmail) {
-    await upsertPortalUserLink(supabase, record.id, { user_id: assignedUid, email: assignedEmail });
-  }
+  await upsertPortalUserLink(supabase, record.id, {
+    user_id: assignedUid,
+    email: assignedEmail,
+    allow_manual_verify: allowManualVerify,
+  });
   if (supabase) {
     const { data, error } = await supabase.from('ezcash_api_merchants').insert([record]).select().single();
     if (!error && data) return normalizeMerchant(data);
@@ -371,6 +395,7 @@ export async function createEzCashMerchant(input: {
         source_mode: _omitMode,
         assigned_user_id: _omitUid,
         assigned_user_email: _omitEmail,
+        allow_manual_verify: _omitManual,
         ...withoutOptional
       } = record;
       const retry = await supabase.from('ezcash_api_merchants').insert([withoutOptional]).select().single();
@@ -380,6 +405,7 @@ export async function createEzCashMerchant(input: {
           source_mode: mode,
           assigned_user_id: assignedUid,
           assigned_user_email: assignedEmail,
+          allow_manual_verify: allowManualVerify,
         });
       }
     }
@@ -405,11 +431,12 @@ export async function updateEzCashMerchant(
   }
 
   const supabase = getAdminSupabase();
-  if ('assigned_user_id' in patch || 'assigned_user_email' in patch) {
-    await upsertPortalUserLink(supabase, id, {
-      user_id: patch.assigned_user_id ?? null,
-      email: patch.assigned_user_email ?? null,
-    });
+  if ('assigned_user_id' in patch || 'assigned_user_email' in patch || 'allow_manual_verify' in patch) {
+    const linkPatch: Partial<PortalUserLinkEntry> = {};
+    if ('assigned_user_id' in patch) linkPatch.user_id = patch.assigned_user_id ?? null;
+    if ('assigned_user_email' in patch) linkPatch.email = patch.assigned_user_email ?? null;
+    if ('allow_manual_verify' in patch) linkPatch.allow_manual_verify = Boolean(patch.allow_manual_verify);
+    await upsertPortalUserLink(supabase, id, linkPatch);
   }
   const linkMap = await readPortalUserLinksMap(supabase);
   if (supabase) {
@@ -425,6 +452,7 @@ export async function updateEzCashMerchant(
         source_mode: _omitMode,
         assigned_user_id: _omitUid,
         assigned_user_email: _omitEmail,
+        allow_manual_verify: _omitManual,
         ...withoutOptional
       } = patch;
       const retry = await supabase
@@ -440,6 +468,7 @@ export async function updateEzCashMerchant(
             ...(updates.source_mode ? { source_mode: updates.source_mode } : {}),
             ...('assigned_user_id' in patch ? { assigned_user_id: patch.assigned_user_id } : {}),
             ...('assigned_user_email' in patch ? { assigned_user_email: patch.assigned_user_email } : {}),
+            ...('allow_manual_verify' in patch ? { allow_manual_verify: patch.allow_manual_verify } : {}),
           },
           linkMap
         );
@@ -668,15 +697,17 @@ async function isTrxUsedOnShadowStoreSite(
   if (ordRes.data && ordRes.data.length > 0) return { used: true, source: 'orders' };
   if (walRes.data && walRes.data.length > 0) return { used: true, source: 'wallet_transactions' };
 
-  // 3. Check Free Fire Likes orders if table exists
-  try {
-    const { data: likeOrd } = await supabase
-      .from('like_orders')
-      .select('id')
-      .ilike('payment_tx_id', cleanTrx)
-      .limit(1);
-    if (likeOrd && likeOrd.length > 0) return { used: true, source: 'like_orders' };
-  } catch {}
+  // 3. Check Free Fire Likes, Account Orders, and Glory Orders if tables exist
+  for (const tbl of ['like_orders', 'account_orders', 'glory_orders']) {
+    try {
+      const { data } = await supabase
+        .from(tbl)
+        .select('id')
+        .ilike('payment_tx_id', cleanTrx)
+        .limit(1);
+      if (data && data.length > 0) return { used: true, source: tbl };
+    } catch {}
+  }
 
   return { used: false };
 }

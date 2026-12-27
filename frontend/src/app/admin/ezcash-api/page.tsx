@@ -665,19 +665,19 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                     </div>
                   </div>
 
-                  {/* Customer-Only Read-Only Portal User Assignment */}
+                  {/* Customer-Only Partner Portal User Assignment & Manual Verify Toggle */}
                   <div className="p-3.5 rounded-xl bg-[#080711] border border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <span className="text-[10px] font-mono uppercase text-emerald-300 font-bold flex items-center gap-1.5">
-                        <UserCheck className="w-3.5 h-3.5" /> Read-Only Partner Portal Login (/ezcash-portal)
+                        <UserCheck className="w-3.5 h-3.5" /> Partner Portal Login (/ezcash-portal)
                       </span>
                       <p className="text-[11px] font-mono text-slate-400">
                         {m.assigned_user_email ? (
                           <>
-                            Assigned site user: <b className="text-white">{m.assigned_user_email}</b> — can view, sort &amp; export only this bot&apos;s verified receipts.
+                            Assigned site user: <b className="text-white">{m.assigned_user_email}</b> — can view, sort, export{m.allow_manual_verify !== false ? ', and manually verify RNs' : ' (read-only)'}.
                           </>
                         ) : (
-                          'Assign a registered Shadow Store user so they can log in and view their verified receipts.'
+                          'Assign a registered Shadow Store user so they can log in to their partner portal.'
                         )}
                       </p>
                     </div>
@@ -705,6 +705,21 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                           </option>
                         ))}
                       </select>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => runMerchantAction(m.id, { action: 'toggle_manual_verify' })}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold flex items-center gap-1 border transition-colors ${
+                          m.allow_manual_verify !== false
+                            ? 'bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-300'
+                            : 'bg-slate-800/80 hover:bg-slate-700 border-slate-700 text-slate-400'
+                        }`}
+                        title="Toggle whether this API user can manually verify & claim eZ Cash RNs in /ezcash-portal"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Manual Verify: {m.allow_manual_verify !== false ? 'ON' : 'OFF'}
+                      </button>
 
                       <button
                         type="button"
