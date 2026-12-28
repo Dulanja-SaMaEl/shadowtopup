@@ -646,8 +646,8 @@ ON CONFLICT (account_number) DO UPDATE SET
 
       {/* ADD BANK ACCOUNT MODAL */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-purple-900/60 shadow-2xl p-6 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in overflow-y-auto">
+          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-purple-900/60 shadow-2xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-purple-950/60 border border-purple-800/50 text-purple-400">
@@ -719,7 +719,7 @@ ON CONFLICT (account_number) DO UPDATE SET
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1.5">Branch Name (Optional)</label>
                   <input
@@ -789,8 +789,8 @@ ON CONFLICT (account_number) DO UPDATE SET
 
       {/* EDIT BANK ACCOUNT MODAL */}
       {editingAccount && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-purple-900/60 shadow-2xl p-6 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in overflow-y-auto">
+          <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-purple-900/60 shadow-2xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-purple-950/60 border border-purple-800/50 text-purple-400">
@@ -860,7 +860,7 @@ ON CONFLICT (account_number) DO UPDATE SET
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1.5">Branch Name (Optional)</label>
                   <input
@@ -928,8 +928,8 @@ ON CONFLICT (account_number) DO UPDATE SET
 
       {/* DELETE CONFIRMATION MODAL */}
       {deletingAccount && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-rose-900/60 shadow-2xl p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in overflow-y-auto">
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-rose-900/60 shadow-2xl p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex items-center gap-3 text-rose-400">
               <div className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-800/50">
                 <AlertTriangle className="w-6 h-6" />

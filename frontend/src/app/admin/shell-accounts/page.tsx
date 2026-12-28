@@ -850,7 +850,7 @@ export default function AdminShellAccountsPage() {
                     1 Shell = LKR {addUnitPreview.toFixed(2)}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
                     <label className="block text-[10px] text-slate-400 uppercase mb-1">Current Stock</label>
                     <input
@@ -913,8 +913,8 @@ export default function AdminShellAccountsPage() {
 
       {/* Test UC Bot Topup Modal */}
       {isTestModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-[#141229] border border-cyan-900/60 rounded-3xl p-6 space-y-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#141229] border border-cyan-900/60 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center border-b border-slate-800 pb-4">
               <div>
                 <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">

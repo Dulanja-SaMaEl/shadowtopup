@@ -1124,8 +1124,8 @@ export default function AdminDashboardPage() {
 
       {/* Quota Calibration Modal */}
       {quotaModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="relative w-full max-w-md bg-[#121028] border border-purple-800/60 rounded-3xl p-6 shadow-2xl space-y-5 text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-fade-in overflow-y-auto">
+          <div className="relative w-full max-w-md bg-[#121028] border border-purple-800/60 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 text-white max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center pb-3 border-b border-slate-800">
               <h3 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
                 <Sliders className="w-4 h-4 text-purple-400" />

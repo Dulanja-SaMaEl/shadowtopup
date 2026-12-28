@@ -29,7 +29,6 @@ export default function Pagination({
   const startItem = (currentPage - 1) * pageSize + 1;
   const endItem = Math.min(currentPage * pageSize, totalItems);
 
-  // Generate page numbers with smart ellipsis
   const getPageNumbers = () => {
     const pages: (number | string)[] = [];
     const maxVisiblePages = 5;
@@ -52,16 +51,16 @@ export default function Pagination({
     <div
       className={`flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-800/80 text-xs font-mono text-slate-400 ${className}`}
     >
-      {/* Range and Total */}
-      <div className="flex items-center gap-3">
+      {/* Range, Total & Rows Selector */}
+      <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 text-[11px] sm:text-xs">
         <span>
-          Showing <strong className="text-white font-bold">{startItem}</strong> to{' '}
+          Showing <strong className="text-white font-bold">{startItem}</strong>–
           <strong className="text-white font-bold">{endItem}</strong> of{' '}
-          <strong className="text-purple-300 font-bold">{totalItems}</strong> entries
+          <strong className="text-purple-300 font-bold">{totalItems}</strong>
         </span>
 
         {onPageSizeChange && (
-          <div className="hidden sm:flex items-center gap-1.5 ml-2">
+          <div className="flex items-center gap-1.5">
             <span className="text-[10px] text-slate-500 uppercase">Rows:</span>
             <select
               value={pageSize}
@@ -69,7 +68,8 @@ export default function Pagination({
                 onPageSizeChange(Number(e.target.value));
                 onPageChange(1);
               }}
-              className="bg-[#0e0c1f] border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white focus:outline-none focus:border-purple-500"
+              aria-label="Rows per page"
+              className="bg-[#0e0c1f] border border-slate-800 rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-purple-500 min-h-[34px]"
             >
               {pageSizeOptions.map((opt) => (
                 <option key={opt} value={opt}>
@@ -81,25 +81,24 @@ export default function Pagination({
         )}
       </div>
 
-      {/* Pagination Controls */}
-      <div className="flex items-center gap-1">
-        {/* Previous Button */}
+      {/* Touch-Friendly Pagination Controls */}
+      <div className="flex flex-wrap items-center justify-center gap-1">
         <button
           type="button"
           disabled={currentPage <= 1}
           onClick={() => onPageChange(currentPage - 1)}
-          className="p-1.5 rounded-lg border border-slate-800 bg-[#0e0c1f] text-slate-400 hover:text-white hover:border-purple-500/50 disabled:opacity-30 disabled:pointer-events-none transition-all"
+          className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-slate-800 bg-[#0e0c1f] text-slate-400 hover:text-white hover:border-purple-500/50 disabled:opacity-30 disabled:pointer-events-none transition-all flex items-center justify-center"
           title="Previous Page"
+          aria-label="Previous Page"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
 
-        {/* Page Numbers */}
         <div className="flex items-center gap-1">
           {getPageNumbers().map((p, idx) => {
             if (p === '...') {
               return (
-                <span key={`ellipsis-${idx}`} className="px-2 py-1 text-slate-600">
+                <span key={`ellipsis-${idx}`} className="px-1.5 py-1 text-slate-600">
                   ...
                 </span>
               );
@@ -111,7 +110,7 @@ export default function Pagination({
                 key={pageNum}
                 type="button"
                 onClick={() => onPageChange(pageNum)}
-                className={`min-w-[28px] h-7 px-2 rounded-lg font-bold text-xs transition-all ${
+                className={`min-w-[34px] min-h-[36px] px-2 rounded-lg font-bold text-xs transition-all flex items-center justify-center ${
                   isActive
                     ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
                     : 'bg-[#0e0c1f] border border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
@@ -123,13 +122,13 @@ export default function Pagination({
           })}
         </div>
 
-        {/* Next Button */}
         <button
           type="button"
           disabled={currentPage >= totalPages}
           onClick={() => onPageChange(currentPage + 1)}
-          className="p-1.5 rounded-lg border border-slate-800 bg-[#0e0c1f] text-slate-400 hover:text-white hover:border-purple-500/50 disabled:opacity-30 disabled:pointer-events-none transition-all"
+          className="min-w-[36px] min-h-[36px] p-1.5 rounded-lg border border-slate-800 bg-[#0e0c1f] text-slate-400 hover:text-white hover:border-purple-500/50 disabled:opacity-30 disabled:pointer-events-none transition-all flex items-center justify-center"
           title="Next Page"
+          aria-label="Next Page"
         >
           <ChevronRight className="w-4 h-4" />
         </button>

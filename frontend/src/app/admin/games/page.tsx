@@ -459,11 +459,11 @@ export default function AdminGamesPage() {
       {/* Catalog Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {loading ? (
-          <div className="col-span-3 p-12 text-center text-slate-500 font-mono text-xs">
+          <div className="col-span-full p-8 sm:p-12 text-center text-slate-500 font-mono text-xs">
             Loading catalog from Supabase database...
           </div>
         ) : games.length === 0 ? (
-          <div className="col-span-3 p-12 text-center text-slate-500 font-mono text-xs">
+          <div className="col-span-full p-8 sm:p-12 text-center text-slate-500 font-mono text-xs">
             No games in catalog. Click "Add New Game" above to add your first game.
           </div>
         ) : (
@@ -543,22 +543,22 @@ export default function AdminGamesPage() {
                 </div>
 
                 {/* Action Buttons */}
-                <div className="grid grid-cols-4 gap-2 pt-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
                   <button
                     onClick={() => openEditModal(g)}
-                    className="col-span-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-bold uppercase transition-all flex items-center justify-center gap-1"
+                    className="col-span-1 py-2.5 sm:py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-bold uppercase transition-all flex items-center justify-center gap-1"
                   >
                     <Edit2 className="w-3.5 h-3.5" /> Edit
                   </button>
                   <Link
                     href={`/admin/products?game=${g.id}`}
-                    className="col-span-2 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold uppercase tracking-wider text-center shadow-md shadow-purple-600/30 flex items-center justify-center transition-all"
+                    className="col-span-2 sm:col-span-2 py-2.5 sm:py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold uppercase tracking-wider text-center shadow-md shadow-purple-600/30 flex items-center justify-center transition-all order-first sm:order-none"
                   >
                     Products
                   </Link>
                   <button
                     onClick={() => handleDeleteGame(g.id, g.title)}
-                    className="col-span-1 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 flex items-center justify-center transition-all"
+                    className="col-span-1 py-2.5 sm:py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 flex items-center justify-center transition-all"
                     title="Delete Game"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -597,7 +597,7 @@ export default function AdminGamesPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">URL Slug</label>
                   <input
@@ -748,7 +748,7 @@ export default function AdminGamesPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">URL Slug</label>
                   <input

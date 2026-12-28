@@ -756,7 +756,7 @@ export default function AdminFFLikesPage() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.06] text-xs font-mono">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-white/[0.06] text-xs font-mono">
                   <div className="p-2.5 rounded-lg bg-[#110e24]">
                     <span className="text-[10px] text-slate-500 block">Current Likes</span>
                     <span className="text-white font-bold">{uidCheckRes.current_likes.toLocaleString()}</span>
@@ -927,7 +927,7 @@ export default function AdminFFLikesPage() {
       {/* TAB 3: ACTIVE SUBSCRIPTIONS */}
       {activeTab === 'subscriptions' && (
         <div className="rounded-2xl bg-[#110e24] border border-purple-950/60 overflow-hidden">
-          <div className="p-5 border-b border-purple-950/50 flex items-center justify-between">
+          <div className="p-4 sm:p-5 border-b border-purple-950/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
                 <CalendarClock className="w-4 h-4 text-cyan-400" /> Live Daily Likes Subscriptions

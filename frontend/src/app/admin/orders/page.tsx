@@ -210,8 +210,8 @@ export default function AdminOrdersPage() {
 
       {/* Review Modal */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-[#141229] border border-purple-950/60 rounded-3xl p-6 space-y-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#141229] border border-purple-950/60 rounded-3xl p-4 sm:p-6 space-y-5 shadow-2xl max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center border-b border-slate-800 pb-4">
               <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
                 <FileText className="w-4 h-4 text-purple-400" /> Review Order {selectedOrder.id}
@@ -222,7 +222,7 @@ export default function AdminOrdersPage() {
             </div>
 
             <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div className="p-3 bg-[#0e0c1f] rounded-xl border border-slate-800">
                   <span className="text-[10px] text-slate-400 font-mono">CUSTOMER</span>
                   <p className="font-bold text-white uppercase">{selectedOrder.customerName}</p>
@@ -280,7 +280,7 @@ export default function AdminOrdersPage() {
             </div>
 
             {/* Action Buttons */}
-            <div className="grid grid-cols-4 gap-2 pt-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
               <button
                 disabled={isProcessing}
                 onClick={() => handleUpdateStatus('REJECTED')}

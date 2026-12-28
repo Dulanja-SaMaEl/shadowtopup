@@ -254,8 +254,8 @@ export default function AdminTransactionsPage() {
 
       {/* Receipt Image Lightbox Modal */}
       {selectedReceipt && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="relative max-w-2xl w-full bg-[#141229] border border-purple-950/80 rounded-3xl p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="relative max-w-2xl w-full bg-[#141229] border border-purple-950/80 rounded-3xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center border-b border-slate-800 pb-3">
               <h3 className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-purple-400" /> Bank Payment Receipt Preview

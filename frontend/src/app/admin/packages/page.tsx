@@ -1490,8 +1490,8 @@ export default function AdminPackagesPage() {
 
       {/* QUICK IMAGE UPDATE MODAL */}
       {isImageModalOpen && imageModalPkg && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-6 sm:p-7 space-y-5">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-5 sm:p-7 space-y-5 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center border-b border-slate-800 pb-3">
               <div>
                 <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -1693,8 +1693,8 @@ export default function AdminPackagesPage() {
 
       {/* Add / Edit Package Modal */}
       {(isAddModalOpen || isEditModalOpen) && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-[#141229] border border-purple-950/80 rounded-3xl p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#141229] border border-purple-950/80 rounded-3xl p-5 sm:p-8 space-y-6 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center border-b border-slate-800/80 pb-4">
               <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
                 <Zap className="w-5 h-5 text-purple-400" />
@@ -1724,7 +1724,7 @@ export default function AdminPackagesPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Type</label>
                   <select
@@ -1780,7 +1780,7 @@ export default function AdminPackagesPage() {
               </div>
 
               {/* Prices Breakdown */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[9px] font-bold text-emerald-400 uppercase mb-1">Normal Price (LKR)</label>
                   <input

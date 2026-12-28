@@ -403,8 +403,8 @@ export default function AdminUsersPage() {
 
       {/* Add Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-6 space-y-6">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center">
               <h3 className="text-sm font-black text-white uppercase tracking-wider">Add Platform User</h3>
               <button onClick={() => setIsAddModalOpen(false)} className="text-slate-400 hover:text-white">
@@ -463,8 +463,8 @@ export default function AdminUsersPage() {
 
       {/* Edit Modal */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-6 space-y-6">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center">
               <h3 className="text-sm font-black text-white uppercase tracking-wider">Edit User Role</h3>
               <button onClick={() => setIsEditModalOpen(false)} className="text-slate-400 hover:text-white">
@@ -501,17 +501,17 @@ export default function AdminUsersPage() {
 
       {/* Wallet Adjustment Modal (Add / Deduct Funds) */}
       {isWalletModalOpen && walletTargetUser && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-6 space-y-5 shadow-2xl">
-            <div className="flex justify-between items-start">
-              <div>
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#141229] border border-purple-950/80 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl max-h-[90dvh] overflow-y-auto my-auto">
+            <div className="flex justify-between items-start gap-2">
+              <div className="min-w-0">
                 <span className="text-[10px] font-mono uppercase text-emerald-400 font-bold tracking-wider flex items-center gap-1.5">
                   <Wallet className="w-3.5 h-3.5" /> Shadow Wallet Management
                 </span>
-                <h3 className="text-sm font-bold text-white mt-1">
+                <h3 className="text-sm font-bold text-white mt-1 truncate">
                   Adjust Balance: {walletTargetUser.name}
                 </h3>
-                <p className="text-[11px] text-slate-400 font-mono truncate max-w-[280px]">
+                <p className="text-[11px] text-slate-400 font-mono truncate max-w-full sm:max-w-[280px]">
                   {walletTargetUser.email}
                 </p>
               </div>

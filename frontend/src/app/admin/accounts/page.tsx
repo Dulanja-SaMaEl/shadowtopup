@@ -826,7 +826,7 @@ export default function AdminAccountsPage() {
                         placeholder={`Your Sell Price LKR (default ${Math.ceil(sub.expected_price_lkr * 1.15)})`}
                         value={convertPriceMap[sub.id] || ''}
                         onChange={(e) => setConvertPriceMap((prev) => ({ ...prev, [sub.id]: e.target.value }))}
-                        className="px-3 py-2 rounded-xl bg-[#080711] border border-purple-950/70 text-xs font-mono text-white w-64"
+                        className="px-3 py-2 rounded-xl bg-[#080711] border border-purple-950/70 text-xs font-mono text-white w-full sm:w-64"
                       />
                       <button
                         disabled={actingId === sub.id}
@@ -1257,7 +1257,7 @@ export default function AdminAccountsPage() {
                 </label>
               </div>
               {form.images.length > 0 && (
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {form.images.map((url, idx) => (
                     <div key={idx} className="relative rounded-lg overflow-hidden border border-white/10 aspect-video bg-[#080711]">
                       <img src={url} alt="" className="w-full h-full object-cover" />

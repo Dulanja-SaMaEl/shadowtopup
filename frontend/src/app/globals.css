@@ -118,6 +118,30 @@
   border-radius: 9999px;
 }
 
+/* Mobile-first responsive safety utilities for the Admin Panel */
+.admin-shell {
+  overflow-x: clip;
+}
+
+.admin-shell .overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .admin-shell table th,
+  .admin-shell table td {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  .admin-shell input,
+  .admin-shell select,
+  .admin-shell textarea {
+    font-size: 14px;
+  }
+}
+
 ::-webkit-scrollbar-thumb:hover {
   background: #3b336a;
 }

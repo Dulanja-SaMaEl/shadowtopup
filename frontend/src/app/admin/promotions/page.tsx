@@ -813,7 +813,7 @@ export default function AdminPromotionsPage() {
                   <Palette className="w-3 h-3 text-cyan-400" />
                   Banner Color Theme
                 </span>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                   {(
                     [
                       { id: 'cyan', label: 'Cyan', dot: 'bg-cyan-400' },
@@ -844,7 +844,7 @@ export default function AdminPromotionsPage() {
                 <span className="block text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">
                   Banner Icon
                 </span>
-                <div className="grid grid-cols-6 gap-2">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                   {(
                     [
                       { id: 'thumbsup', label: 'Likes' },

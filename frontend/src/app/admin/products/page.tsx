@@ -512,8 +512,8 @@ function AdminProductsContent() {
 
       {/* Add / Edit Product Modal */}
       {(isAddModalOpen || isEditModalOpen) && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-[#141229] border border-purple-950/80 rounded-3xl p-6 sm:p-8 space-y-6 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#141229] border border-purple-950/80 rounded-3xl p-5 sm:p-8 space-y-6 max-h-[90dvh] overflow-y-auto my-auto">
             {/* Modal Header */}
             <div className="flex justify-between items-center border-b border-slate-800/80 pb-4">
               <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">

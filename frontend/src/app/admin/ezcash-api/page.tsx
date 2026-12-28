@@ -696,7 +696,7 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                           });
                         }}
                         aria-label={`Assign portal user for ${m.name}`}
-                        className="px-3 py-1.5 rounded-lg bg-[#110e24] border border-purple-900/70 text-[11px] font-mono text-white focus:outline-none focus:border-emerald-400 max-w-[260px]"
+                        className="w-full sm:w-auto px-3 py-1.5 rounded-lg bg-[#110e24] border border-purple-900/70 text-[11px] font-mono text-white focus:outline-none focus:border-emerald-400 sm:max-w-[260px]"
                       >
                         <option value="">-- No Portal User Assigned --</option>
                         {siteUsers.map((u) => (
@@ -962,7 +962,7 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
             <select
               value={selectedMerchantId}
               onChange={(e) => setSelectedMerchantId(e.target.value)}
-              className="px-3.5 py-2 rounded-xl bg-[#080711] border border-purple-950/70 text-xs text-white min-w-[240px]"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-[#080711] border border-purple-950/70 text-xs text-white sm:min-w-[240px]"
             >
               {merchants.length === 0 && <option value="">Create an API client first</option>}
               {merchants.map((m) => (
@@ -1074,7 +1074,7 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
             <select
               value={selectedMerchantId}
               onChange={(e) => setSelectedMerchantId(e.target.value)}
-              className="px-3.5 py-2 rounded-xl bg-[#080711] border border-purple-950/70 text-xs text-white min-w-[240px]"
+              className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-[#080711] border border-purple-950/70 text-xs text-white sm:min-w-[240px]"
             >
               {merchants.length === 0 && <option value="">Placeholder Credentials (No Clients Yet)</option>}
               {merchants.map((m) => (
@@ -1171,13 +1171,13 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
       {/* CREATE CLIENT MODAL */}
       {createOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
           onClick={() => setCreateOpen(false)}
         >
           <form
             onSubmit={handleCreateMerchant}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-[#110e24] border border-amber-500/40 p-6 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-2xl bg-[#110e24] border border-amber-500/40 p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto my-auto"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-black text-white uppercase tracking-wider">Create New eZ Cash API Client</h2>
