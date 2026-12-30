@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/authGuard';
 import {
   ensureShadowMasterMerchant,
+  getDeviceAllowedChannels,
   getMerchantById,
   ingestEzCashReceipt,
   isShadowMasterMerchant,
@@ -18,6 +19,7 @@ import {
 } from '@/lib/bankSmsParser';
 import {
   createBankPaymentIntent,
+  deleteGatewayDevice,
   getShadowPayAppConfig,
   ingestBankReceipt,
   isDeviceOnline,
@@ -25,6 +27,7 @@ import {
   listBankReceipts,
   listGatewayDevices,
   MerchantPlanChannels,
+  syncMerchantDevicesChannels,
   updateBankReceipt,
   updateGatewayDevice,
   updateShadowPayAppConfig,
@@ -145,6 +148,15 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    if (action === 'delete_device') {
+      const deviceId = String(body.deviceId || '').trim();
+      const ok = await deleteGatewayDevice(deviceId);
+      return NextResponse.json({
+        success: ok,
+        message: ok ? 'Device permanently deleted.' : 'Device not found or already deleted.',
+      });
+    }
+
     if (action === 'update_merchant_plan') {
       const merchantId = String(body.merchantId || '').trim();
       const planChannels = body.planChannels as MerchantPlanChannels;
@@ -156,9 +168,13 @@ export async function POST(request: NextRequest) {
         patch.source_mode = body.sourceMode;
       }
       const updated = await updateEzCashMerchant(merchantId, patch);
+      if (updated) {
+        const { allowDeviceEzCash, allowDeviceBank } = getDeviceAllowedChannels(updated);
+        await syncMerchantDevicesChannels(updated.id, allowDeviceEzCash, allowDeviceBank);
+      }
       return NextResponse.json({
         success: Boolean(updated),
-        message: updated ? `Updated "${updated.name}" to ${planChannels}.` : 'Merchant not found.',
+        message: updated ? `Updated "${updated.name}" to ${planChannels} & synced paired device(s).` : 'Merchant not found.',
         merchant: updated,
       });
     }

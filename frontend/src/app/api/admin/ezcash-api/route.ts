@@ -7,6 +7,7 @@ import {
   EzCashSourceMode,
   generateMerchantApiKey,
   generateMerchantIngestToken,
+  getDeviceAllowedChannels,
   getMerchantById,
   ingestEzCashReceipt,
   isMerchantExpired,
@@ -17,6 +18,7 @@ import {
   updateEzCashReceiptStatus,
   verifyAndClaimEzCashReceipt,
 } from '@/lib/ezcashPartnerStore';
+import { syncMerchantDevicesChannels } from '@/lib/shadowPayStore';
 import { parseDialogEzCashSms } from '@/lib/ezcashSmsParser';
 
 export const dynamic = 'force-dynamic';
@@ -201,6 +203,10 @@ export async function POST(request: NextRequest) {
       if (body.notes !== undefined) patch.notes = body.notes ? String(body.notes).trim().slice(0, 300) : null;
 
       const updated = await updateEzCashMerchant(id, patch);
+      if (updated && (patch.plan_channels || patch.source_mode)) {
+        const { allowDeviceEzCash, allowDeviceBank } = getDeviceAllowedChannels(updated);
+        await syncMerchantDevicesChannels(updated.id, allowDeviceEzCash, allowDeviceBank);
+      }
       return NextResponse.json({ success: true, message: 'Client updated.', merchant: updated });
     }
 

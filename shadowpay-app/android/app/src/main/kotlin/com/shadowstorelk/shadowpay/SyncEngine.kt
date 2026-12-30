@@ -197,10 +197,11 @@ object SyncEngine {
         }
     }
 
-    fun sendHeartbeatAsync(context: Context) {
+    fun sendHeartbeatAsync(context: Context, syncToggles: Boolean = false, callback: ((Map<String, Any?>?) -> Unit)? = null) {
         val appCtx = context.applicationContext
         executor.execute {
-            sendHeartbeatInternal(appCtx)
+            val res = sendHeartbeatInternal(appCtx, syncToggles)
+            callback?.invoke(res)
         }
     }
 
@@ -228,28 +229,31 @@ object SyncEngine {
         }
     }
 
-    fun sendHeartbeatInternal(context: Context) {
+    fun sendHeartbeatInternal(context: Context, syncToggles: Boolean = false): Map<String, Any?>? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val serverUrl = (prefs.getString("serverUrl", "https://www.shadowstorelk.com") ?: "https://www.shadowstorelk.com").trimEnd('/')
         val deviceToken = prefs.getString("deviceToken", "") ?: ""
         val deviceSecret = prefs.getString("deviceSecret", "") ?: ""
-        if (deviceToken.isEmpty() || deviceSecret.isEmpty()) return
+        if (deviceToken.isEmpty() || deviceSecret.isEmpty()) return null
 
         val (pct, charging) = getBatteryState(context)
         val payload = JSONObject().apply {
             put("battery_percent", pct)
             put("is_charging", charging)
             put("network_type", getNetworkType(context))
-            put("app_version", "1.0.0")
-            put("enabled_ezcash", prefs.getBoolean("enabledEzcash", true))
-            put("enabled_bank", prefs.getBoolean("enabledBank", true))
+            put("app_version", "1.0.1")
+            put("sync_toggles", syncToggles)
+            if (syncToggles) {
+                put("enabled_ezcash", prefs.getBoolean("enabledEzcash", true))
+                put("enabled_bank", prefs.getBoolean("enabledBank", true))
+            }
         }.toString()
 
         val timestamp = System.currentTimeMillis().toString()
         val signature = hmacSha256Hex(deviceSecret, "$timestamp.$payload")
 
         var conn: HttpURLConnection? = null
-        try {
+        return try {
             conn = (URL("$serverUrl/api/v1/gateway/heartbeat").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15000
@@ -262,18 +266,77 @@ object SyncEngine {
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
             val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respText = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+
+            if (code == 401) {
+                return mapOf("success" to false, "deleted" to true, "message" to "Device was removed from Admin.")
+            }
+            if (code == 403) {
+                val errJson = JSONObject(respText)
+                return mapOf(
+                    "success" to false,
+                    "is_revoked" to errJson.optBoolean("is_revoked", true),
+                    "message" to errJson.optString("message", "Device revoked by Admin.")
+                )
+            }
             if (code in 200..299) {
-                val respText = conn.inputStream?.bufferedReader()?.use { it.readText() } ?: "{}"
                 val json = JSONObject(respText)
                 val dev = json.optJSONObject("device")
-                if (dev != null) {
-                    val editor = prefs.edit()
-                    if (dev.has("enabled_ezcash")) editor.putBoolean("enabledEzcash", dev.optBoolean("enabled_ezcash", false))
-                    if (dev.has("enabled_bank")) editor.putBoolean("enabledBank", dev.optBoolean("enabled_bank", false))
-                    editor.apply()
+                val merch = json.optJSONObject("merchant")
+                val editor = prefs.edit()
+                var allowedEz = prefs.getBoolean("allowedEzcash", true)
+                var allowedBk = prefs.getBoolean("allowedBank", true)
+                var enabledEz = prefs.getBoolean("enabledEzcash", true)
+                var enabledBk = prefs.getBoolean("enabledBank", true)
+                var plan = prefs.getString("planChannels", "both") ?: "both"
+                var sourceMode = prefs.getString("sourceMode", "sms_forwarder") ?: "sms_forwarder"
+                var merchantName = prefs.getString("merchantName", "") ?: ""
+                var ezNumber = prefs.getString("ezcashNumber", "") ?: ""
+                var isActive = true
+
+                if (merch != null) {
+                    plan = merch.optString("plan_channels", plan)
+                    sourceMode = merch.optString("source_mode", sourceMode)
+                    merchantName = merch.optString("name", merchantName)
+                    ezNumber = merch.optString("ezcash_number", ezNumber)
+                    isActive = merch.optBoolean("is_active", true)
+                    editor.putString("planChannels", plan)
+                    editor.putString("sourceMode", sourceMode)
+                    editor.putString("merchantName", merchantName)
+                    editor.putString("ezcashNumber", ezNumber)
                 }
+                if (dev != null) {
+                    allowedEz = dev.optBoolean("allowed_ezcash", allowedEz)
+                    allowedBk = dev.optBoolean("allowed_bank", allowedBk)
+                    enabledEz = dev.optBoolean("enabled_ezcash", allowedEz)
+                    enabledBk = dev.optBoolean("enabled_bank", allowedBk)
+                    editor.putBoolean("allowedEzcash", allowedEz)
+                    editor.putBoolean("allowedBank", allowedBk)
+                    editor.putBoolean("enabledEzcash", enabledEz)
+                    editor.putBoolean("enabledBank", enabledBk)
+                }
+                editor.apply()
+
+                mapOf(
+                    "success" to true,
+                    "is_revoked" to false,
+                    "deleted" to false,
+                    "merchantName" to merchantName,
+                    "planChannels" to plan,
+                    "sourceMode" to sourceMode,
+                    "ezcashNumber" to ezNumber,
+                    "isActive" to isActive,
+                    "allowedEzcash" to allowedEz,
+                    "allowedBank" to allowedBk,
+                    "enabledEzcash" to enabledEz,
+                    "enabledBank" to enabledBk
+                )
+            } else {
+                null
             }
         } catch (_: Exception) {
+            null
         } finally {
             conn?.disconnect()
         }

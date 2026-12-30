@@ -24,19 +24,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _tabIndex = 0;
   Map<String, dynamic> _status = {};
   bool _busy = false;
+  bool _syncingPlan = false;
+  bool _subscriptionActive = true;
   Timer? _pollTimer;
+  Timer? _planTimer;
 
   @override
   void initState() {
     super.initState();
     _refreshStatus();
+    _syncPlanFromWeb(silent: true);
     _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _refreshStatus());
+    _planTimer = Timer.periodic(const Duration(seconds: 20), (_) => _syncPlanFromWeb(silent: true));
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _planTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _syncPlanFromWeb({bool silent = false}) async {
+    if (_syncingPlan) return;
+    if (!silent && mounted) setState(() => _syncingPlan = true);
+    final res = await GatewayBridge.refreshPlanFromServer(widget.session);
+    if (!mounted) return;
+    if (!silent) setState(() => _syncingPlan = false);
+    if (res == null) return;
+
+    if (res['revokedOrDeleted'] == true) {
+      final msg = (res['message'] ?? 'Device removed by Admin.').toString();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      await GatewayBridge.clearSession();
+      widget.onLoggedOut();
+      return;
+    }
+
+    if (res['session'] is ShadowPaySession) {
+      final updated = res['session'] as ShadowPaySession;
+      setState(() => _subscriptionActive = res['isActive'] != false);
+      widget.onSessionUpdated(updated);
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Plan synced: ${updated.serviceDisplayName}')),
+        );
+      }
+    }
   }
 
   Future<void> _refreshStatus() async {
@@ -75,7 +109,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       enabledEzcash: widget.session.allowsEzCash ? (ezcash ?? widget.session.enabledEzcash) : false,
       enabledBank: widget.session.allowsBank ? (bank ?? widget.session.enabledBank) : false,
     );
-    await GatewayBridge.saveSession(next);
+    await GatewayBridge.saveSession(next, syncToggles: true);
     widget.onSessionUpdated(next);
   }
 
@@ -116,17 +150,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF141229),
         elevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: Row(
           children: [
-            const Text('ShadowPay LK', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-            Text(
-              widget.session.merchantName,
-              style: const TextStyle(fontSize: 11, color: Color(0xFF34D399)),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.asset('assets/logo-icon.png', width: 34, height: 34, fit: BoxFit.cover),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('ShadowPay LK', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                  Text(
+                    widget.session.merchantName,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF34D399)),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Sync Plan from Web',
+            icon: _syncingPlan
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF38BDF8)),
+                  )
+                : const Icon(Icons.cloud_sync_outlined, color: Color(0xFF38BDF8)),
+            onPressed: () => _syncPlanFromWeb(silent: false),
+          ),
           IconButton(
             tooltip: 'Sign Out',
             icon: const Icon(Icons.logout_rounded, color: Colors.white70),
@@ -162,10 +219,102 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final battery = _status['batteryPercent'] ?? 0;
 
     return RefreshIndicator(
-      onRefresh: _refreshStatus,
+      onRefresh: () async {
+        await _syncPlanFromWeb(silent: true);
+        await _refreshStatus();
+      },
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // Active Service Plan Card (Live-synced from Web!)
+          Container(
+            padding: const EdgeInsets.all(16),
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  const Color(0xFF8B5CF6).withOpacity(0.22),
+                  const Color(0xFF141229),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF8B5CF6).withOpacity(0.45)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0B0A14),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Icon(
+                    widget.session.allowsBank && widget.session.allowsEzCash
+                        ? Icons.layers_rounded
+                        : widget.session.allowsBank
+                            ? Icons.account_balance_rounded
+                            : Icons.phone_android_rounded,
+                    color: const Color(0xFF38BDF8),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Text(
+                            'ACTIVE SERVICE',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white54,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: (_subscriptionActive ? const Color(0xFF10B981) : Colors.redAccent).withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              _subscriptionActive ? 'LIVE' : 'PAUSED',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w900,
+                                color: _subscriptionActive ? const Color(0xFF34D399) : Colors.redAccent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        widget.session.serviceDisplayName,
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Colors.white),
+                      ),
+                      if (widget.session.ezcashNumber != null && widget.session.ezcashNumber!.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'eZ Cash: ${widget.session.ezcashNumber} (${widget.session.sourceMode == 'shared_site_feed' ? 'Shadow Store Shared' : 'Own SIM'})',
+                          style: const TextStyle(fontSize: 11, color: Colors.white60),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
           // Hero Status Card
           Container(
             padding: const EdgeInsets.all(20),

@@ -68,21 +68,32 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    width: 68,
-                    height: 68,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF8B5CF6).withOpacity(0.18),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFF8B5CF6).withOpacity(0.5)),
-                    ),
-                    child: const Icon(Icons.bolt_rounded, color: Color(0xFF34D399), size: 38),
+                  Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Image.asset(
+                          'assets/logo-icon.png',
+                          width: 60,
+                          height: 60,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Image.asset(
+                          'assets/logo.png',
+                          height: 46,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.centerLeft,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
                   const Text(
-                    'ShadowPay LK',
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Colors.white),
+                    'ShadowPay LK Gateway',
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white),
                   ),
                   const SizedBox(height: 6),
                   const Text(

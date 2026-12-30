@@ -351,6 +351,46 @@ export async function updateGatewayDevice(
   return updated;
 }
 
+export async function deleteGatewayDevice(deviceId: string): Promise<boolean> {
+  const supabase = getAdminSupabase();
+  if (supabase) {
+    const { error } = await supabase.from('gateway_devices').delete().eq('id', deviceId);
+    if (!error) return true;
+    if (!isMissingTable(error)) return false;
+  }
+  const fb = await readSettingList<GatewayDeviceRecord>(supabase, 'shadowpay_devices_store', memDevices);
+  const next = fb.filter((d) => d.id !== deviceId);
+  const removed = next.length !== fb.length;
+  if (removed) {
+    memDevices = next;
+    await writeSettingList(supabase, 'shadowpay_devices_store', next);
+  }
+  return removed;
+}
+
+export async function syncMerchantDevicesChannels(
+  merchantId: string,
+  allowEzCash: boolean,
+  allowBank: boolean
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const patch = {
+    enabled_ezcash: allowEzCash,
+    enabled_bank: allowBank,
+    updated_at: nowIso,
+  };
+  const supabase = getAdminSupabase();
+  if (supabase) {
+    const { error } = await supabase.from('gateway_devices').update(patch).eq('merchant_id', merchantId);
+    if (!error) return;
+    if (!isMissingTable(error)) return;
+  }
+  const fb = await readSettingList<GatewayDeviceRecord>(supabase, 'shadowpay_devices_store', memDevices);
+  const next = fb.map((d) => (d.merchant_id === merchantId ? { ...d, ...patch } : d));
+  memDevices = next;
+  await writeSettingList(supabase, 'shadowpay_devices_store', next);
+}
+
 // =============================================================================
 // BANK PAYMENT INTENTS (Reference Code + Unique Sub-Amount Auto-Matcher)
 // =============================================================================

@@ -40,6 +40,18 @@ class ShadowPaySession {
   bool get allowsBank => allowedBank;
   bool get isSharedEzCashWithBank => planChannels == 'both' && sourceMode == 'shared_site_feed';
 
+  String get serviceDisplayName {
+    if (planChannels == 'bank_only') return 'Online Bank Transfers Only';
+    if (planChannels == 'ezcash_only') {
+      return sourceMode == 'shared_site_feed'
+          ? 'Dialog eZ Cash (Shared Gateway)'
+          : 'Dialog eZ Cash Only (Own SIM)';
+    }
+    return isSharedEzCashWithBank
+        ? 'Shared eZ Cash + Online Bank Transfers'
+        : 'Dialog eZ Cash + Online Bank Transfers';
+  }
+
   Map<String, dynamic> toJson() => {
         'serverUrl': serverUrl,
         'email': email,
@@ -137,10 +149,10 @@ class GatewayBridge {
     }
   }
 
-  static Future<void> saveSession(ShadowPaySession session) async {
+  static Future<void> saveSession(ShadowPaySession session, {bool syncToggles = false}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sessionKey, jsonEncode(session.toJson()));
-    await syncNativeConfig(session);
+    await syncNativeConfig(session, syncToggles: syncToggles);
   }
 
   static Future<void> clearSession() async {
@@ -178,7 +190,7 @@ class GatewayBridge {
             'device_name': deviceMeta['device_name'] ?? 'Android Phone',
             'device_model': deviceMeta['device_model'] ?? 'Android',
             'android_version': deviceMeta['android_version'] ?? '',
-            'app_version': '1.0.0',
+            'app_version': '1.0.1',
           }),
         )
         .timeout(const Duration(seconds: 20));
@@ -218,7 +230,7 @@ class GatewayBridge {
     return {'session': session, 'raw': body};
   }
 
-  static Future<void> syncNativeConfig(ShadowPaySession session) async {
+  static Future<void> syncNativeConfig(ShadowPaySession session, {bool syncToggles = false}) async {
     try {
       await _channel.invokeMethod('saveConfig', {
         'serverUrl': session.serverUrl,
@@ -226,10 +238,59 @@ class GatewayBridge {
         'deviceSecret': session.deviceSecret,
         'merchantName': session.merchantName,
         'planChannels': session.planChannels,
+        'sourceMode': session.sourceMode,
+        'allowedEzcash': session.allowedEzcash,
+        'allowedBank': session.allowedBank,
         'enabledEzcash': session.enabledEzcash && session.allowsEzCash,
         'enabledBank': session.enabledBank && session.allowsBank,
+        'syncToggles': syncToggles,
       });
     } catch (_) {}
+  }
+
+  /// Pulls the latest plan_channels, source_mode, allowed channels, and revoke/delete status from Web!
+  static Future<Map<String, dynamic>?> refreshPlanFromServer(ShadowPaySession current) async {
+    try {
+      final raw = await _channel.invokeMethod('refreshFromServer');
+      if (raw is! Map) return null;
+      final data = Map<String, dynamic>.from(raw);
+
+      if (data['deleted'] == true || data['is_revoked'] == true) {
+        return {
+          'revokedOrDeleted': true,
+          'message': (data['message'] ?? 'Device access was removed by Admin.').toString(),
+        };
+      }
+
+      if (data['success'] == true) {
+        final updated = ShadowPaySession(
+          serverUrl: current.serverUrl,
+          email: current.email,
+          deviceId: current.deviceId,
+          deviceToken: current.deviceToken,
+          deviceSecret: current.deviceSecret,
+          merchantId: current.merchantId,
+          merchantName: (data['merchantName'] ?? current.merchantName).toString(),
+          planChannels: (data['planChannels'] ?? current.planChannels).toString(),
+          sourceMode: (data['sourceMode'] ?? current.sourceMode).toString(),
+          ezcashNumber: data['ezcashNumber']?.toString().isNotEmpty == true
+              ? data['ezcashNumber'].toString()
+              : current.ezcashNumber,
+          allowedEzcash: data['allowedEzcash'] is bool ? data['allowedEzcash'] as bool : current.allowedEzcash,
+          allowedBank: data['allowedBank'] is bool ? data['allowedBank'] as bool : current.allowedBank,
+          enabledEzcash: data['enabledEzcash'] is bool ? data['enabledEzcash'] as bool : current.enabledEzcash,
+          enabledBank: data['enabledBank'] is bool ? data['enabledBank'] as bool : current.enabledBank,
+        );
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_sessionKey, jsonEncode(updated.toJson()));
+        return {
+          'revokedOrDeleted': false,
+          'isActive': data['isActive'] != false,
+          'session': updated,
+        };
+      }
+    } catch (_) {}
+    return null;
   }
 
   static Future<bool> startForegroundService() async {

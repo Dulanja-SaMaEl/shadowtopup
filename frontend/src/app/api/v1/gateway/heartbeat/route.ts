@@ -74,9 +74,19 @@ export async function POST(request: NextRequest) {
     if (typeof body.app_version === 'string' && body.app_version.trim()) {
       patch.app_version = body.app_version.trim().slice(0, 30);
     }
-    // Always clamp device toggles to what this merchant's plan + eZ Cash source mode permits
-    patch.enabled_ezcash = allowDeviceEzCash ? (typeof body.enabled_ezcash === 'boolean' ? body.enabled_ezcash : device.enabled_ezcash) : false;
-    patch.enabled_bank = allowDeviceBank ? (typeof body.enabled_bank === 'boolean' ? body.enabled_bank : device.enabled_bank) : false;
+    // Only let the phone overwrite enabled_ezcash/enabled_bank when the user explicitly flipped a switch (`sync_toggles: true`);
+    // on regular heartbeats/refreshes, the Web/Admin DB is the source of truth (clamped by plan + eZ Cash source mode)!
+    const userToggled = body.sync_toggles === true;
+    patch.enabled_ezcash = allowDeviceEzCash
+      ? userToggled && typeof body.enabled_ezcash === 'boolean'
+        ? body.enabled_ezcash
+        : device.enabled_ezcash
+      : false;
+    patch.enabled_bank = allowDeviceBank
+      ? userToggled && typeof body.enabled_bank === 'boolean'
+        ? body.enabled_bank
+        : device.enabled_bank
+      : false;
 
     const updated = await updateGatewayDevice(device.id, patch);
     const appConfig = await getShadowPayAppConfig();

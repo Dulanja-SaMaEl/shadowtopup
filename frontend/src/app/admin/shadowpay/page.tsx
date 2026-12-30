@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   Clock,
   Receipt,
+  Trash2,
 } from 'lucide-react';
 import type { BankParserRule } from '@/lib/bankSmsParser';
 import type { MerchantPlanChannels } from '@/lib/shadowPayStore';
@@ -611,24 +612,41 @@ export default function AdminShadowPayHubPage() {
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={busyId === d.id}
-                        onClick={() =>
-                          runAction(
-                            { action: d.is_revoked ? 'restore_device' : 'revoke_device', deviceId: d.id },
-                            d.id
-                          )
-                        }
-                        className={`px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold border inline-flex items-center gap-1.5 shrink-0 ${
-                          d.is_revoked
-                            ? 'bg-emerald-600/20 hover:bg-emerald-600/35 border-emerald-500/40 text-emerald-300'
-                            : 'bg-rose-600/15 hover:bg-rose-600/30 border-rose-500/40 text-rose-300'
-                        }`}
-                      >
-                        {d.is_revoked ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
-                        {d.is_revoked ? 'Restore' : 'Revoke'}
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyId === d.id}
+                          onClick={() =>
+                            runAction(
+                              { action: d.is_revoked ? 'restore_device' : 'revoke_device', deviceId: d.id },
+                              d.id
+                            )
+                          }
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-mono font-bold border inline-flex items-center gap-1.5 ${
+                            d.is_revoked
+                              ? 'bg-emerald-600/20 hover:bg-emerald-600/35 border-emerald-500/40 text-emerald-300'
+                              : 'bg-amber-600/15 hover:bg-amber-600/30 border-amber-500/40 text-amber-300'
+                          }`}
+                        >
+                          {d.is_revoked ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
+                          {d.is_revoked ? 'Restore' : 'Revoke'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busyId === d.id}
+                          onClick={() => {
+                            if (window.confirm(`Permanently delete device "${d.device_name}"? It will be unpaired and must log in again.`)) {
+                              runAction({ action: 'delete_device', deviceId: d.id }, d.id);
+                            }
+                          }}
+                          className="p-1.5 rounded-xl bg-rose-600/15 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 inline-flex items-center justify-center"
+                          title="Delete Device Permanently"
+                          aria-label={`Delete device ${d.device_name}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono pt-2 border-t border-white/[0.06]">

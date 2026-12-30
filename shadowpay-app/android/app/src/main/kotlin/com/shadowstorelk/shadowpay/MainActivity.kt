@@ -33,17 +33,27 @@ class MainActivity : FlutterActivity() {
 
                 "saveConfig" -> {
                     val prefs = getSharedPreferences(SyncEngine.PREFS_NAME, Context.MODE_PRIVATE)
+                    val syncToggles = call.argument<Boolean>("syncToggles") ?: false
                     prefs.edit()
                         .putString("serverUrl", call.argument<String>("serverUrl") ?: "https://www.shadowstorelk.com")
                         .putString("deviceToken", call.argument<String>("deviceToken") ?: "")
                         .putString("deviceSecret", call.argument<String>("deviceSecret") ?: "")
                         .putString("merchantName", call.argument<String>("merchantName") ?: "")
                         .putString("planChannels", call.argument<String>("planChannels") ?: "both")
+                        .putString("sourceMode", call.argument<String>("sourceMode") ?: "sms_forwarder")
+                        .putBoolean("allowedEzcash", call.argument<Boolean>("allowedEzcash") ?: true)
+                        .putBoolean("allowedBank", call.argument<Boolean>("allowedBank") ?: true)
                         .putBoolean("enabledEzcash", call.argument<Boolean>("enabledEzcash") ?: true)
                         .putBoolean("enabledBank", call.argument<Boolean>("enabledBank") ?: true)
                         .apply()
-                    SyncEngine.sendHeartbeatAsync(applicationContext)
+                    SyncEngine.sendHeartbeatAsync(applicationContext, syncToggles)
                     result.success(true)
+                }
+
+                "refreshFromServer" -> {
+                    SyncEngine.sendHeartbeatAsync(applicationContext, false) { data ->
+                        runOnUiThread { result.success(data) }
+                    }
                 }
 
                 "clearConfig" -> {

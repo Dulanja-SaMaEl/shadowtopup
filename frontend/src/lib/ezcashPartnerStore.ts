@@ -35,12 +35,9 @@ export function getDeviceAllowedChannels(
   merchant: Pick<EzCashApiMerchant, 'id' | 'plan_channels' | 'source_mode'>
 ): { allowDeviceEzCash: boolean; allowDeviceBank: boolean } {
   const isMaster = isShadowMasterMerchant(merchant.id);
-  if (isMaster) {
-    return { allowDeviceEzCash: true, allowDeviceBank: true };
-  }
   const planAllowsEz = merchantAllowsEzCash(merchant.plan_channels);
   const planAllowsBank = merchantAllowsBank(merchant.plan_channels);
-  const allowDeviceEzCash = planAllowsEz && merchant.source_mode !== 'shared_site_feed';
+  const allowDeviceEzCash = planAllowsEz && (isMaster || merchant.source_mode !== 'shared_site_feed');
   const allowDeviceBank = planAllowsBank;
   return { allowDeviceEzCash, allowDeviceBank };
 }
