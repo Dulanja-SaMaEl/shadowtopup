@@ -52,6 +52,8 @@ const OUTGOING_OR_NON_PAYMENT_PATTERNS = [
 
 const INCOMING_CREDIT_PATTERNS = [
   /\breceived\b/i,
+  /\bnet\s+received\b/i,
+  /\brecharged\b/i,
   /\bcredited\b/i,
   /\bcash[\s-]?in\b/i,
   /\bdeposited\b/i,
@@ -200,11 +202,30 @@ export function parseDialogEzCashSms(
     };
   }
 
-  // 4. Extract received LKR amount ONLY BEFORE "balance" / "bal" text so we never read total wallet balance!
-  const beforeBalance = message.split(/\b(?:your\s+new\s+|new\s+|avail(?:able)?\s+|e?z\s*cash\s+)?bal(?:ance)?\b/i)[0] || message;
+  // 4. Strip balance & service charge figures (instead of slicing off the tail!) so
+  //    real Dialog SMS formats like "Current Bal: 40069.55 Service Charge: 0.00 Net Received: 37.55 RN: 2026..."
+  //    and on-device "[BAL MASKED]" strings parse 100% accurately!
+  const cleanedForAmount = message
+    .replace(/\[(?:bal(?:ance)?\s*(?:masked|hidden))\]/gi, ' ')
+    .replace(
+      /(?:your\s+new\s+|new\s+|avail(?:able)?\s+|avl\.?\s*|curr(?:ent)?\s+|e?z\s*cash\s+)?bal(?:ance)?\s*(?:is|:|=|-)?\s*(?:lkr|rs\.?|රු\.?)?\s*[0-9,]+(?:\.[0-9]{1,2})?/gi,
+      ' '
+    )
+    .replace(/service\s*charge\s*[:=-]?\s*(?:lkr|rs\.?|රු\.?)?\s*[0-9,]+(?:\.[0-9]{1,2})?/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Priority extraction:
+  // 1) "Net Received: 37.55" (real Dialog eZ Cash format — often has NO "Rs." / "LKR")
+  // 2) "Rs. 500.00" / "LKR 500.00" / "500.00 LKR"
+  // 3) "received 500.00" / "topup 37.55" / "credited with 500.00" / "amount: 500.00"
   const amountMatch =
-    beforeBalance.match(/(?:rs\.?|lkr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i) ||
-    beforeBalance.match(/([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:rs\.?|lkr)/i);
+    cleanedForAmount.match(/\bnet\s+received\s*[:=-]?\s*(?:rs\.?|lkr|රු\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i) ||
+    cleanedForAmount.match(/(?:rs\.?|lkr|රු\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i) ||
+    cleanedForAmount.match(/([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:rs\.?|lkr|රු\.?)/i) ||
+    cleanedForAmount.match(
+      /\b(?:received|credited|deposited|top[\s-]?up|recharge(?:d)?|cash[\s-]?in|amount)\s*(?:of|with|by|:|=)?\s*(?:rs\.?|lkr|රු\.?)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i
+    );
 
   if (!amountMatch || !amountMatch[1]) {
     return { valid: false, ignoredReason: 'Could not extract LKR payment amount from SMS.' };

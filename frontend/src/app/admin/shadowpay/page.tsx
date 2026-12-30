@@ -75,6 +75,20 @@ interface BankReceiptItem {
   created_at: string;
 }
 
+interface EzCashReceiptItem {
+  id: string;
+  merchant_id: string;
+  merchant_name: string;
+  trx_id: string;
+  amount: number;
+  sender_phone: string | null;
+  sms_sender: string | null;
+  status: 'unclaimed' | 'claimed' | 'revoked';
+  claimed_by_ref: string | null;
+  sms_received_at: string;
+  created_at: string;
+}
+
 interface BankIntentItem {
   id: string;
   merchant_id: string;
@@ -148,7 +162,7 @@ function formatTime(iso: string | null) {
 }
 
 export default function AdminShadowPayHubPage() {
-  const [activeTab, setActiveTab] = useState<'devices' | 'bank' | 'rules' | 'apk'>('devices');
+  const [activeTab, setActiveTab] = useState<'devices' | 'ezcash' | 'bank' | 'rules' | 'apk'>('devices');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -157,6 +171,7 @@ export default function AdminShadowPayHubPage() {
   const [masterMerchantId, setMasterMerchantId] = useState('');
   const [merchants, setMerchants] = useState<MerchantItem[]>([]);
   const [devices, setDevices] = useState<EnrichedDevice[]>([]);
+  const [ezcashReceipts, setEzcashReceipts] = useState<EzCashReceiptItem[]>([]);
   const [bankReceipts, setBankReceipts] = useState<BankReceiptItem[]>([]);
   const [bankIntents, setBankIntents] = useState<BankIntentItem[]>([]);
   const [stats, setStats] = useState({
@@ -227,6 +242,7 @@ export default function AdminShadowPayHubPage() {
           setIntentMerchantId((prev) => prev || mList[0].id);
         }
         setDevices(Array.isArray(data.devices) ? data.devices : []);
+        setEzcashReceipts(Array.isArray(data.ezcashReceipts) ? data.ezcashReceipts : []);
         setBankReceipts(Array.isArray(data.bankReceipts) ? data.bankReceipts : []);
         setBankIntents(Array.isArray(data.bankIntents) ? data.bankIntents : []);
         if (data.stats) setStats(data.stats);
@@ -515,6 +531,7 @@ export default function AdminShadowPayHubPage() {
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {[
           { id: 'devices', label: `Connected Phones (${devices.length})`, icon: Smartphone },
+          { id: 'ezcash', label: `eZ Cash Synced (${ezcashReceipts.length})`, icon: Receipt },
           { id: 'bank', label: `Bank Transfers & Intents (${bankReceipts.length})`, icon: Landmark },
           { id: 'rules', label: `All-Bank Parser & Tester (${bankRules.length})`, icon: Sliders },
           { id: 'apk', label: 'APK Release & Setup', icon: Download },
@@ -751,6 +768,73 @@ export default function AdminShadowPayHubPage() {
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB: SYNCED EZ CASH RECEIPTS */}
+      {activeTab === 'ezcash' && (
+        <div className="rounded-2xl bg-[#141229] border border-purple-950/60 overflow-hidden">
+          <div className="p-4 border-b border-white/[0.06] flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-black text-white uppercase tracking-wider">
+                Permanent Synced Dialog eZ Cash Receipts ({ezcashReceipts.length})
+              </h2>
+              <p className="text-[11px] font-mono text-slate-400">
+                Includes live SMS synced from your paired ShadowPay LK phones (never expires after 2 hours!).
+              </p>
+            </div>
+          </div>
+          {ezcashReceipts.length === 0 ? (
+            <div className="p-10 text-center text-xs font-mono text-slate-400">
+              No eZ Cash SMS receipts synced yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="bg-[#0b0a14] text-[10px] uppercase text-slate-400 border-b border-white/[0.06]">
+                  <tr>
+                    <th className="px-4 py-3">Client / Gateway</th>
+                    <th className="px-4 py-3">RN / Transaction ID</th>
+                    <th className="px-4 py-3">Amount (LKR)</th>
+                    <th className="px-4 py-3">Sender</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Received (SL)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.05]">
+                  {ezcashReceipts.map((r) => (
+                    <tr key={r.id} className="hover:bg-white/[0.02]">
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-white">{r.merchant_name}</div>
+                        <div className="text-[10px] text-slate-400">{r.sms_sender || 'eZCash'}</div>
+                      </td>
+                      <td className="px-4 py-3 font-bold text-cyan-300">{r.trx_id}</td>
+                      <td className="px-4 py-3 font-black text-emerald-300">
+                        LKR {Number(r.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="px-4 py-3 text-slate-300">{r.sender_phone || '—'}</td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            r.status === 'claimed'
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                              : r.status === 'unclaimed'
+                              ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/35'
+                              : 'bg-rose-500/15 text-rose-300 border border-rose-500/35'
+                          }`}
+                        >
+                          {r.status === 'claimed' ? 'Verified' : r.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
+                        {formatTime(r.sms_received_at || r.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
