@@ -1,8 +1,12 @@
 /**
  * Dialog eZ Cash Automated Verification Service
- * Powered by UCBot / Firebase SMS Receiver Gateway
- * Base URL: https://ffapi.ucbot.net/verify
+ * 1. Checks ShadowPay LK Permanent Supabase Master Pool FIRST (0765604635 — ZERO 2-hour expiry!)
+ * 2. Seamlessly falls back to UCBot / Firebase SMS Receiver Gateway (https://ffapi.ucbot.net/verify)
  */
+
+import { createClient } from '@supabase/supabase-js';
+
+const SHADOW_MASTER_MERCHANT_ID = '00000000-0000-0000-0000-000000000001';
 
 export interface EZCashVerifiedTransaction {
   trx_id: string;
@@ -21,7 +25,98 @@ export interface EZCashVerifyResult {
   raw?: any;
 }
 
-export async function verifyEZCashTransaction(trxId: string): Promise<EZCashVerifyResult> {
+export interface EZCashVerifyOptions {
+  dryRun?: boolean;
+  claimedByRef?: string | null;
+}
+
+async function checkShadowPayMasterPool(
+  cleanTrxId: string,
+  options?: EZCashVerifyOptions
+): Promise<EZCashVerifyResult | null> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key || url.includes('your-supabase-project')) return null;
+
+  try {
+    const sb = createClient(url, key);
+    const { data: row, error } = await sb
+      .from('ezcash_api_receipts')
+      .select('*')
+      .eq('merchant_id', SHADOW_MASTER_MERCHANT_ID)
+      .eq('trx_id', cleanTrxId)
+      .maybeSingle();
+
+    if (error || !row) return null;
+
+    if (row.status === 'claimed') {
+      return {
+        success: false,
+        status: 'already_used',
+        message: 'This transaction has already been verified and claimed.',
+        raw: { source: 'shadowpay_master_db', row },
+      };
+    }
+
+    if (row.status === 'revoked') {
+      return {
+        success: false,
+        status: 'error',
+        message: 'This transaction ID was revoked by the administrator.',
+        raw: { source: 'shadowpay_master_db', row },
+      };
+    }
+
+    const parsedAmount = Number(row.amount || 0);
+    const nowIso = new Date().toISOString();
+
+    if (!options?.dryRun) {
+      const { data: claimed, error: updErr } = await sb
+        .from('ezcash_api_receipts')
+        .update({
+          status: 'claimed',
+          claimed_at: nowIso,
+          claimed_by_ref: options?.claimedByRef ? String(options.claimedByRef).slice(0, 120) : 'shadow_store_site',
+        })
+        .eq('id', row.id)
+        .eq('status', 'unclaimed')
+        .select();
+
+      if (updErr || !claimed || claimed.length === 0) {
+        return {
+          success: false,
+          status: 'already_used',
+          message: 'This transaction has already been verified and claimed.',
+          raw: { source: 'shadowpay_master_db' },
+        };
+      }
+    }
+
+    const ts = row.sms_received_at ? new Date(row.sms_received_at).getTime() : Date.now();
+    return {
+      success: true,
+      status: 'success',
+      message: 'Transaction verified via ShadowPay LK Permanent Gateway!',
+      transaction: {
+        trx_id: row.trx_id,
+        amount: Number.isFinite(parsedAmount) ? parsedAmount : 0,
+        provider: 'Dialog eZ Cash (ShadowPay LK)',
+        sender: row.sender_phone || '',
+        timestamp: Number.isFinite(ts) ? ts : Date.now(),
+        verified_at: nowIso,
+      },
+      raw: { source: 'shadowpay_master_db', id: row.id },
+    };
+  } catch (err) {
+    console.warn('[eZ Cash Master Pool Check] Falling back to upstream:', err);
+    return null;
+  }
+}
+
+export async function verifyEZCashTransaction(
+  trxId: string,
+  options?: EZCashVerifyOptions
+): Promise<EZCashVerifyResult> {
   const cleanTrxId = String(trxId || '').trim();
   if (!cleanTrxId) {
     return {
@@ -31,13 +126,19 @@ export async function verifyEZCashTransaction(trxId: string): Promise<EZCashVeri
     };
   }
 
-  // Token is read strictly from server-side environment
+  // 1. Check ShadowPay LK Permanent Supabase Master Pool FIRST (zero 2-hour expiry!)
+  const localMasterResult = await checkShadowPayMasterPool(cleanTrxId, options);
+  if (localMasterResult) {
+    return localMasterResult;
+  }
+
+  // 2. Fallback to UCBot / Firebase Gateway during transition or if ShadowPay APK isn't running yet
   const apiToken = (process.env.EZCASH_API_TOKEN || process.env.UC_BOT_API_KEY || '').trim();
   if (!apiToken) {
     return {
       success: false,
-      status: 'error',
-      message: 'Payment verification service is temporarily unavailable (missing API configuration).',
+      status: 'not_found',
+      message: 'Transaction ID not found. If you just sent money via Dialog eZ Cash, please allow 30-60 seconds for the SMS to sync, then try again.',
     };
   }
   const endpoint = 'https://ffapi.ucbot.net/verify';

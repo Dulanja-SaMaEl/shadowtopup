@@ -114,12 +114,17 @@ export async function POST(request: NextRequest) {
 
       const sourceMode: EzCashSourceMode =
         body.sourceMode === 'sms_forwarder' ? 'sms_forwarder' : 'shared_site_feed';
+      const planChannels =
+        body.planChannels === 'ezcash_only' || body.planChannels === 'bank_only' || body.planChannels === 'both'
+          ? body.planChannels
+          : 'both';
 
       const merchant = await createEzCashMerchant({
         name,
         ownerContact: body.ownerContact || null,
         ezcashNumber: sourceMode === 'shared_site_feed' ? SITE_EZCASH_NUMBER : body.ezcashNumber || null,
         sourceMode,
+        planChannels,
         monthlyFeeLkr: Number(body.monthlyFeeLkr ?? 2500),
         expiresAt,
         allowAnySender: Boolean(body.allowAnySender),
@@ -185,6 +190,9 @@ export async function POST(request: NextRequest) {
         if (body.sourceMode === 'shared_site_feed') {
           patch.ezcash_number = SITE_EZCASH_NUMBER;
         }
+      }
+      if (body.planChannels === 'ezcash_only' || body.planChannels === 'bank_only' || body.planChannels === 'both') {
+        patch.plan_channels = body.planChannels;
       }
       if (typeof body.allowAnySender === 'boolean') patch.allow_any_sender = body.allowAnySender;
       if (typeof body.allowManualVerify === 'boolean') patch.allow_manual_verify = body.allowManualVerify;

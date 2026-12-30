@@ -26,6 +26,7 @@ import {
   KeyRound,
   Trophy,
   UserCheck,
+  Smartphone,
 } from 'lucide-react';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -169,6 +170,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { label: 'Transactions', href: '/admin/transactions', icon: Receipt },
         { label: 'Shadow Wallet', href: '/admin/wallet', icon: Wallet },
         { label: 'eZ Cash API', href: '/admin/ezcash-api', icon: KeyRound },
+        { label: 'ShadowPay App', href: '/admin/shadowpay', icon: Smartphone },
       ],
     },
   ];

@@ -27,7 +27,7 @@ import {
   UserCheck,
   ExternalLink,
 } from 'lucide-react';
-import type { EzCashApiMerchant, EzCashApiReceipt, EzCashSourceMode } from '@/lib/ezcashPartnerStore';
+import type { EzCashApiMerchant, EzCashApiReceipt, EzCashSourceMode, MerchantPlanChannels } from '@/lib/ezcashPartnerStore';
 
 interface SiteUserOption {
   id: string;
@@ -75,6 +75,7 @@ export default function AdminEzCashApiPage() {
   const [newName, setNewName] = useState('');
   const [newContact, setNewContact] = useState('');
   const [newSourceMode, setNewSourceMode] = useState<EzCashSourceMode>('shared_site_feed');
+  const [newPlanChannels, setNewPlanChannels] = useState<MerchantPlanChannels>('both');
   const [newNumber, setNewNumber] = useState('');
   const [newFee, setNewFee] = useState('2500');
   const [newDays, setNewDays] = useState('30');
@@ -160,6 +161,7 @@ export default function AdminEzCashApiPage() {
           name: newName.trim(),
           ownerContact: newContact.trim() || null,
           sourceMode: newSourceMode,
+          planChannels: newPlanChannels,
           ezcashNumber: newSourceMode === 'shared_site_feed' ? siteEzCashNumber : newNumber.trim() || null,
           monthlyFeeLkr: Number(newFee) || 2500,
           durationDays: Number(newDays) || 30,
@@ -582,8 +584,24 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                         >
                           {m.source_mode === 'shared_site_feed'
                             ? `Site Feed (${siteEzCashNumber})`
-                            : 'Own SIM (SMS App)'}
+                            : 'Own SIM (ShadowPay App)'}
                         </span>
+                        <select
+                          disabled={isBusy}
+                          value={m.plan_channels || 'both'}
+                          onChange={(e) =>
+                            runMerchantAction(m.id, {
+                              action: 'update_merchant',
+                              planChannels: e.target.value,
+                            })
+                          }
+                          aria-label={`ShadowPay plan channels for ${m.name}`}
+                          className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase border bg-amber-500/15 border-amber-500/40 text-amber-200 focus:outline-none"
+                        >
+                          <option value="both" className="bg-[#110e24] text-white">Plan: eZ Cash + Bank</option>
+                          <option value="ezcash_only" className="bg-[#110e24] text-white">Plan: eZ Cash Only</option>
+                          <option value="bank_only" className="bg-[#110e24] text-white">Plan: Bank Only</option>
+                        </select>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-400">
                         <span>eZ Cash Number: <b className="text-cyan-300">{m.ezcash_number || siteEzCashNumber}</b></span>
@@ -1197,6 +1215,31 @@ export async function verifyEzCash(rnNumber, expectedLkr, tgUserId) {
                   placeholder="e.g. Alpha TopUp Telegram Bot"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#080711] border border-purple-950/70 text-white"
                 />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1.5">ShadowPay Channels Plan *</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'both', title: 'eZ Cash + Bank', sub: 'Full Gateway' },
+                    { id: 'ezcash_only', title: 'eZ Cash Only', sub: 'RN Verify' },
+                    { id: 'bank_only', title: 'Bank Only', sub: 'Ref + Amount' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setNewPlanChannels(opt.id as MerchantPlanChannels)}
+                      className={`p-2 rounded-xl border text-left transition-all ${
+                        newPlanChannels === opt.id
+                          ? 'bg-emerald-500/15 border-emerald-400 text-white'
+                          : 'bg-[#080711] border-purple-950/70 text-slate-400'
+                      }`}
+                    >
+                      <div className="font-bold text-[11px]">{opt.title}</div>
+                      <div className="text-[9px] text-emerald-300">{opt.sub}</div>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>

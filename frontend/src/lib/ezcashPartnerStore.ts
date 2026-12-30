@@ -2,10 +2,25 @@ import crypto from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { normalizeTrxId } from './ezcashSmsParser';
 import { verifyEZCashTransaction } from './ezcashService';
+import type { MerchantPlanChannels } from './shadowPayStore';
 
 export type EzCashSourceMode = 'shared_site_feed' | 'sms_forwarder';
+export type { MerchantPlanChannels };
 
 export const SITE_EZCASH_NUMBER = process.env.NEXT_PUBLIC_EZCASH_NUMBER || '0765604635';
+export const SHADOW_MASTER_MERCHANT_ID = '00000000-0000-0000-0000-000000000001';
+
+export function isShadowMasterMerchant(id?: string | null): boolean {
+  return String(id || '').trim() === SHADOW_MASTER_MERCHANT_ID;
+}
+
+export function merchantAllowsEzCash(plan?: MerchantPlanChannels | null): boolean {
+  return plan !== 'bank_only';
+}
+
+export function merchantAllowsBank(plan?: MerchantPlanChannels | null): boolean {
+  return plan !== 'ezcash_only';
+}
 
 export interface EzCashApiMerchant {
   id: string;
@@ -16,6 +31,7 @@ export interface EzCashApiMerchant {
   ingest_token: string;
   is_active: boolean;
   source_mode: EzCashSourceMode;
+  plan_channels: MerchantPlanChannels;
   allow_any_sender: boolean;
   monthly_fee_lkr: number;
   expires_at: string | null;
@@ -35,6 +51,7 @@ export interface PortalUserLinkEntry {
   user_id: string | null;
   email: string | null;
   allow_manual_verify?: boolean;
+  plan_channels?: MerchantPlanChannels;
 }
 
 export interface EzCashApiReceipt {
@@ -100,10 +117,16 @@ function isMissingColumnError(err: any): boolean {
     code === '42703' ||
     code === 'PGRST204' ||
     msg.includes('source_mode') ||
+    msg.includes('plan_channels') ||
     msg.includes('assigned_user_id') ||
     msg.includes('assigned_user_email') ||
     msg.includes('allow_manual_verify')
   );
+}
+
+function normalizePlanChannels(val: any): MerchantPlanChannels {
+  if (val === 'ezcash_only' || val === 'bank_only' || val === 'both') return val;
+  return 'both';
 }
 
 function normalizeMerchant(row: any, linkMap?: Record<string, PortalUserLinkEntry>): EzCashApiMerchant {
@@ -138,9 +161,17 @@ function normalizeMerchant(row: any, linkMap?: Record<string, PortalUserLinkEntr
       ? link.allow_manual_verify
       : true; // Enabled by default for assigned API users (Admin can toggle OFF per client)
 
+  const planChannels: MerchantPlanChannels =
+    row?.plan_channels === 'ezcash_only' || row?.plan_channels === 'bank_only' || row?.plan_channels === 'both'
+      ? row.plan_channels
+      : link?.plan_channels
+      ? normalizePlanChannels(link.plan_channels)
+      : 'both';
+
   return {
     ...row,
     source_mode: inferredMode,
+    plan_channels: planChannels,
     ezcash_number: row?.ezcash_number || (inferredMode === 'shared_site_feed' ? SITE_EZCASH_NUMBER : null),
     assigned_user_id: assignedUserId,
     assigned_user_email: assignedUserEmail,
@@ -175,7 +206,7 @@ async function upsertPortalUserLink(
     if (link === null) {
       delete next[merchantId];
     } else {
-      const prev = current[merchantId] || { user_id: null, email: null, allow_manual_verify: true };
+      const prev = current[merchantId] || { user_id: null, email: null, allow_manual_verify: true, plan_channels: 'both' as MerchantPlanChannels };
       const merged: PortalUserLinkEntry = {
         user_id: 'user_id' in link ? (link.user_id ? String(link.user_id).trim() : null) : prev.user_id,
         email: 'email' in link ? (link.email ? String(link.email).trim().toLowerCase() : null) : prev.email,
@@ -185,6 +216,11 @@ async function upsertPortalUserLink(
             : typeof prev.allow_manual_verify === 'boolean'
             ? prev.allow_manual_verify
             : true,
+        plan_channels: link.plan_channels
+          ? normalizePlanChannels(link.plan_channels)
+          : prev.plan_channels
+          ? normalizePlanChannels(prev.plan_channels)
+          : 'both',
       };
       next[merchantId] = merged;
     }
@@ -298,17 +334,18 @@ export async function getMerchantByApiKey(apiKey: string): Promise<EzCashApiMerc
   const clean = String(apiKey || '').trim();
   if (!clean) return null;
   const supabase = getAdminSupabase();
+  const linkMap = await readPortalUserLinksMap(supabase);
   if (supabase) {
     const { data, error } = await supabase
       .from('ezcash_api_merchants')
       .select('*')
       .eq('api_key', clean)
       .maybeSingle();
-    if (!error) return data ? normalizeMerchant(data) : null;
+    if (!error) return data ? normalizeMerchant(data, linkMap) : null;
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb.map((row) => normalizeMerchant(row));
+  inMemoryMerchants = fb.map((row) => normalizeMerchant(row, linkMap));
   return inMemoryMerchants.find((m) => m.api_key === clean) || null;
 }
 
@@ -316,18 +353,90 @@ export async function getMerchantByIngestToken(token: string): Promise<EzCashApi
   const clean = String(token || '').trim();
   if (!clean) return null;
   const supabase = getAdminSupabase();
+  const linkMap = await readPortalUserLinksMap(supabase);
   if (supabase) {
     const { data, error } = await supabase
       .from('ezcash_api_merchants')
       .select('*')
       .eq('ingest_token', clean)
       .maybeSingle();
-    if (!error) return data ? normalizeMerchant(data) : null;
+    if (!error) return data ? normalizeMerchant(data, linkMap) : null;
     if (!isMissingTableError(error)) return null;
   }
   const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
-  inMemoryMerchants = fb.map((row) => normalizeMerchant(row));
+  inMemoryMerchants = fb.map((row) => normalizeMerchant(row, linkMap));
   return inMemoryMerchants.find((m) => m.ingest_token === clean) || null;
+}
+
+/**
+ * Ensures Shadow Store's own Master Gateway merchant exists (00000000-0000-0000-0000-000000000001)
+ * so Admin can pair the store phone (0765604635 + store bank accounts) directly to ShadowPay LK!
+ */
+export async function ensureShadowMasterMerchant(): Promise<EzCashApiMerchant> {
+  const existing = await getMerchantById(SHADOW_MASTER_MERCHANT_ID);
+  if (existing) return existing;
+
+  const nowIso = new Date().toISOString();
+  const record: EzCashApiMerchant = {
+    id: SHADOW_MASTER_MERCHANT_ID,
+    name: 'Shadow Store Master Gateway',
+    owner_contact: SITE_EZCASH_NUMBER,
+    ezcash_number: SITE_EZCASH_NUMBER,
+    api_key: generateMerchantApiKey(),
+    ingest_token: generateMerchantIngestToken(),
+    is_active: true,
+    source_mode: 'sms_forwarder',
+    plan_channels: 'both',
+    allow_any_sender: false,
+    monthly_fee_lkr: 0,
+    expires_at: null,
+    total_ingested: 0,
+    total_verified: 0,
+    last_sms_at: null,
+    last_verify_at: null,
+    assigned_user_id: null,
+    assigned_user_email: null,
+    allow_manual_verify: true,
+    notes: 'Internal Shadow Store master phone gateway (feeds store checkout + shared_site_feed partners permanently).',
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  const supabase = getAdminSupabase();
+  await upsertPortalUserLink(supabase, record.id, {
+    user_id: null,
+    email: null,
+    allow_manual_verify: true,
+    plan_channels: 'both',
+  });
+
+  if (supabase) {
+    const { data, error } = await supabase.from('ezcash_api_merchants').upsert([record], { onConflict: 'id' }).select().single();
+    if (!error && data) return normalizeMerchant(data);
+    if (error && isMissingColumnError(error)) {
+      const {
+        source_mode: _m,
+        plan_channels: _p,
+        assigned_user_id: _u,
+        assigned_user_email: _e,
+        allow_manual_verify: _a,
+        ...withoutOptional
+      } = record;
+      const retry = await supabase
+        .from('ezcash_api_merchants')
+        .upsert([withoutOptional], { onConflict: 'id' })
+        .select()
+        .single();
+      if (!retry.error && retry.data) return normalizeMerchant({ ...retry.data, source_mode: 'sms_forwarder', plan_channels: 'both' });
+    }
+  }
+
+  const fb = await readFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
+  if (!fb.some((m) => m.id === SHADOW_MASTER_MERCHANT_ID)) {
+    inMemoryMerchants = [record, ...fb];
+    await writeFallback(supabase, 'ezcash_partner_merchants_store', inMemoryMerchants);
+  }
+  return record;
 }
 
 export async function createEzCashMerchant(input: {
@@ -335,6 +444,7 @@ export async function createEzCashMerchant(input: {
   ownerContact?: string | null;
   ezcashNumber?: string | null;
   sourceMode?: EzCashSourceMode;
+  planChannels?: MerchantPlanChannels;
   monthlyFeeLkr?: number;
   expiresAt?: string | null;
   allowAnySender?: boolean;
@@ -345,6 +455,7 @@ export async function createEzCashMerchant(input: {
 }): Promise<EzCashApiMerchant> {
   const nowIso = new Date().toISOString();
   const mode: EzCashSourceMode = input.sourceMode === 'sms_forwarder' ? 'sms_forwarder' : 'shared_site_feed';
+  const planChannels: MerchantPlanChannels = normalizePlanChannels(input.planChannels);
   const effectiveNumber =
     mode === 'shared_site_feed'
       ? SITE_EZCASH_NUMBER
@@ -365,6 +476,7 @@ export async function createEzCashMerchant(input: {
     ingest_token: generateMerchantIngestToken(),
     is_active: true,
     source_mode: mode,
+    plan_channels: planChannels,
     allow_any_sender: Boolean(input.allowAnySender),
     monthly_fee_lkr: Math.max(0, Number(input.monthlyFeeLkr ?? 2500)),
     expires_at: input.expiresAt || null,
@@ -385,6 +497,7 @@ export async function createEzCashMerchant(input: {
     user_id: assignedUid,
     email: assignedEmail,
     allow_manual_verify: allowManualVerify,
+    plan_channels: planChannels,
   });
   if (supabase) {
     const { data, error } = await supabase.from('ezcash_api_merchants').insert([record]).select().single();
@@ -393,6 +506,7 @@ export async function createEzCashMerchant(input: {
       // Retry without newer optional columns if SQL migration hasn't been upgraded yet
       const {
         source_mode: _omitMode,
+        plan_channels: _omitPlan,
         assigned_user_id: _omitUid,
         assigned_user_email: _omitEmail,
         allow_manual_verify: _omitManual,
@@ -403,6 +517,7 @@ export async function createEzCashMerchant(input: {
         return normalizeMerchant({
           ...retry.data,
           source_mode: mode,
+          plan_channels: planChannels,
           assigned_user_id: assignedUid,
           assigned_user_email: assignedEmail,
           allow_manual_verify: allowManualVerify,
@@ -431,11 +546,12 @@ export async function updateEzCashMerchant(
   }
 
   const supabase = getAdminSupabase();
-  if ('assigned_user_id' in patch || 'assigned_user_email' in patch || 'allow_manual_verify' in patch) {
+  if ('assigned_user_id' in patch || 'assigned_user_email' in patch || 'allow_manual_verify' in patch || 'plan_channels' in patch) {
     const linkPatch: Partial<PortalUserLinkEntry> = {};
     if ('assigned_user_id' in patch) linkPatch.user_id = patch.assigned_user_id ?? null;
     if ('assigned_user_email' in patch) linkPatch.email = patch.assigned_user_email ?? null;
     if ('allow_manual_verify' in patch) linkPatch.allow_manual_verify = Boolean(patch.allow_manual_verify);
+    if ('plan_channels' in patch) linkPatch.plan_channels = normalizePlanChannels(patch.plan_channels);
     await upsertPortalUserLink(supabase, id, linkPatch);
   }
   const linkMap = await readPortalUserLinksMap(supabase);
@@ -450,6 +566,7 @@ export async function updateEzCashMerchant(
     if (error && isMissingColumnError(error)) {
       const {
         source_mode: _omitMode,
+        plan_channels: _omitPlan,
         assigned_user_id: _omitUid,
         assigned_user_email: _omitEmail,
         allow_manual_verify: _omitManual,
@@ -466,6 +583,7 @@ export async function updateEzCashMerchant(
           {
             ...retry.data,
             ...(updates.source_mode ? { source_mode: updates.source_mode } : {}),
+            ...(updates.plan_channels ? { plan_channels: normalizePlanChannels(updates.plan_channels) } : {}),
             ...('assigned_user_id' in patch ? { assigned_user_id: patch.assigned_user_id } : {}),
             ...('assigned_user_email' in patch ? { assigned_user_email: patch.assigned_user_email } : {}),
             ...('allow_manual_verify' in patch ? { allow_manual_verify: patch.allow_manual_verify } : {}),
@@ -962,7 +1080,11 @@ export async function verifyAndClaimEzCashReceipt(input: {
     }
 
     // 3b. Query Shadow Store's live 0765604635 eZ Cash verification service
-    const liveVerify = await verifyEZCashTransaction(cleanTrx);
+    // (Checks ShadowPay LK permanent Supabase master pool FIRST, then falls back to UCBot Firebase!)
+    const liveVerify = await verifyEZCashTransaction(cleanTrx, {
+      dryRun: Boolean(input.dryRun),
+      claimedByRef: refClean ? `partner:${input.merchant.name}:${refClean}` : `partner:${input.merchant.name}`,
+    });
     if (!liveVerify.success || !liveVerify.transaction) {
       return {
         success: false,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getMerchantByApiKey,
   isMerchantExpired,
+  merchantAllowsEzCash,
   verifyAndClaimEzCashReceipt,
 } from '@/lib/ezcashPartnerStore';
 
@@ -69,6 +70,17 @@ export async function POST(request: NextRequest) {
           success: false,
           status: 'expired',
           message: 'Your API subscription has expired. Please renew to continue verifying payments.',
+        },
+        { status: 403 }
+      );
+    }
+
+    if (!merchantAllowsEzCash(merchant.plan_channels)) {
+      return NextResponse.json(
+        {
+          success: false,
+          status: 'plan_restricted',
+          message: 'Your current ShadowPay plan is Bank Transfer Only. Contact Admin to upgrade to eZ Cash + Bank.',
         },
         { status: 403 }
       );

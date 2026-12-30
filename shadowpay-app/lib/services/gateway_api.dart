@@ -1,0 +1,297 @@
+import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+class ShadowPaySession {
+  final String serverUrl;
+  final String email;
+  final String deviceId;
+  final String deviceToken;
+  final String deviceSecret;
+  final String merchantId;
+  final String merchantName;
+  final String planChannels; // 'ezcash_only' | 'bank_only' | 'both'
+  final String sourceMode; // 'shared_site_feed' | 'sms_forwarder'
+  final String? ezcashNumber;
+  final bool enabledEzcash;
+  final bool enabledBank;
+
+  ShadowPaySession({
+    required this.serverUrl,
+    required this.email,
+    required this.deviceId,
+    required this.deviceToken,
+    required this.deviceSecret,
+    required this.merchantId,
+    required this.merchantName,
+    required this.planChannels,
+    required this.sourceMode,
+    this.ezcashNumber,
+    required this.enabledEzcash,
+    required this.enabledBank,
+  });
+
+  bool get allowsEzCash => planChannels != 'bank_only';
+  bool get allowsBank => planChannels != 'ezcash_only';
+
+  Map<String, dynamic> toJson() => {
+        'serverUrl': serverUrl,
+        'email': email,
+        'deviceId': deviceId,
+        'deviceToken': deviceToken,
+        'deviceSecret': deviceSecret,
+        'merchantId': merchantId,
+        'merchantName': merchantName,
+        'planChannels': planChannels,
+        'sourceMode': sourceMode,
+        'ezcashNumber': ezcashNumber,
+        'enabledEzcash': enabledEzcash,
+        'enabledBank': enabledBank,
+      };
+
+  factory ShadowPaySession.fromJson(Map<String, dynamic> json) => ShadowPaySession(
+        serverUrl: (json['serverUrl'] ?? 'https://www.shadowstorelk.com').toString(),
+        email: (json['email'] ?? '').toString(),
+        deviceId: (json['deviceId'] ?? '').toString(),
+        deviceToken: (json['deviceToken'] ?? '').toString(),
+        deviceSecret: (json['deviceSecret'] ?? '').toString(),
+        merchantId: (json['merchantId'] ?? '').toString(),
+        merchantName: (json['merchantName'] ?? 'ShadowPay Client').toString(),
+        planChannels: (json['planChannels'] ?? 'both').toString(),
+        sourceMode: (json['sourceMode'] ?? 'sms_forwarder').toString(),
+        ezcashNumber: json['ezcashNumber']?.toString(),
+        enabledEzcash: json['enabledEzcash'] != false,
+        enabledBank: json['enabledBank'] != false,
+      );
+}
+
+class SyncLogItem {
+  final int id;
+  final String sender;
+  final String message;
+  final String sourceChannel;
+  final String status; // 'pending' | 'synced' | 'duplicate' | 'ignored' | 'failed'
+  final String? kind;
+  final String? bankName;
+  final double? amount;
+  final String? reference;
+  final int createdAtMs;
+
+  SyncLogItem({
+    required this.id,
+    required this.sender,
+    required this.message,
+    required this.sourceChannel,
+    required this.status,
+    this.kind,
+    this.bankName,
+    this.amount,
+    this.reference,
+    required this.createdAtMs,
+  });
+
+  factory SyncLogItem.fromMap(Map<dynamic, dynamic> map) => SyncLogItem(
+        id: (map['id'] as num?)?.toInt() ?? 0,
+        sender: (map['sender'] ?? '').toString(),
+        message: (map['message'] ?? '').toString(),
+        sourceChannel: (map['source_channel'] ?? 'sms').toString(),
+        status: (map['status'] ?? 'pending').toString(),
+        kind: map['kind']?.toString(),
+        bankName: map['bank_name']?.toString(),
+        amount: (map['amount'] as num?)?.toDouble(),
+        reference: map['reference']?.toString(),
+        createdAtMs: (map['created_at_ms'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+      );
+}
+
+class GatewayBridge {
+  static const _channel = MethodChannel('com.shadowstorelk.shadowpay/engine');
+  static const _sessionKey = 'shadowpay_session_v1';
+
+  static Future<ShadowPaySession?> loadSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_sessionKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return ShadowPaySession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveSession(ShadowPaySession session) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_sessionKey, jsonEncode(session.toJson()));
+    await syncNativeConfig(session);
+  }
+
+  static Future<void> clearSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_sessionKey);
+    try {
+      await _channel.invokeMethod('stopService');
+      await _channel.invokeMethod('clearConfig');
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>> login({
+    required String serverUrl,
+    required String email,
+    required String password,
+    String? merchantId,
+  }) async {
+    final cleanBase = serverUrl.trim().replaceAll(RegExp(r'/$'), '');
+    Map<String, dynamic> deviceMeta = {};
+    try {
+      final rawMeta = await _channel.invokeMethod('getDeviceInfo');
+      if (rawMeta is Map) {
+        deviceMeta = Map<String, dynamic>.from(rawMeta);
+      }
+    } catch (_) {}
+
+    final res = await http
+        .post(
+          Uri.parse('$cleanBase/api/v1/gateway/auth/login'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': email.trim(),
+            'password': password,
+            if (merchantId != null && merchantId.isNotEmpty) 'merchant_id': merchantId,
+            'device_name': deviceMeta['device_name'] ?? 'Android Phone',
+            'device_model': deviceMeta['device_model'] ?? 'Android',
+            'android_version': deviceMeta['android_version'] ?? '',
+            'app_version': '1.0.0',
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['success'] != true) {
+      throw Exception(body['message'] ?? 'Login failed (${res.statusCode})');
+    }
+
+    final dev = body['device'] as Map<String, dynamic>;
+    final merch = body['merchant'] as Map<String, dynamic>;
+
+    final session = ShadowPaySession(
+      serverUrl: cleanBase,
+      email: email.trim().toLowerCase(),
+      deviceId: dev['id'].toString(),
+      deviceToken: dev['device_token'].toString(),
+      deviceSecret: dev['device_secret'].toString(),
+      merchantId: merch['id'].toString(),
+      merchantName: merch['name'].toString(),
+      planChannels: (merch['plan_channels'] ?? 'both').toString(),
+      sourceMode: (merch['source_mode'] ?? 'sms_forwarder').toString(),
+      ezcashNumber: merch['ezcash_number']?.toString(),
+      enabledEzcash: dev['enabled_ezcash'] != false,
+      enabledBank: dev['enabled_bank'] != false,
+    );
+
+    await saveSession(session);
+    return {'session': session, 'raw': body};
+  }
+
+  static Future<void> syncNativeConfig(ShadowPaySession session) async {
+    try {
+      await _channel.invokeMethod('saveConfig', {
+        'serverUrl': session.serverUrl,
+        'deviceToken': session.deviceToken,
+        'deviceSecret': session.deviceSecret,
+        'merchantName': session.merchantName,
+        'planChannels': session.planChannels,
+        'enabledEzcash': session.enabledEzcash && session.allowsEzCash,
+        'enabledBank': session.enabledBank && session.allowsBank,
+      });
+    } catch (_) {}
+  }
+
+  static Future<bool> startForegroundService() async {
+    try {
+      final res = await _channel.invokeMethod('startService');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> stopForegroundService() async {
+    try {
+      final res = await _channel.invokeMethod('stopService');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getEngineStatus() async {
+    try {
+      final raw = await _channel.invokeMethod('getStatus');
+      if (raw is Map) return Map<String, dynamic>.from(raw);
+    } catch (_) {}
+    return {
+      'serviceRunning': false,
+      'smsPermission': false,
+      'notificationAccess': false,
+      'batteryOptimizationIgnored': false,
+      'pendingCount': 0,
+      'syncedCount': 0,
+      'failedCount': 0,
+      'batteryPercent': 0,
+      'isCharging': false,
+    };
+  }
+
+  static Future<List<SyncLogItem>> getSyncLogs({int limit = 100}) async {
+    try {
+      final raw = await _channel.invokeMethod('getLogs', {'limit': limit});
+      if (raw is List) {
+        return raw.whereType<Map>().map((m) => SyncLogItem.fromMap(m)).toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<String> triggerSyncNow() async {
+    try {
+      final res = await _channel.invokeMethod('syncNow');
+      return (res ?? 'Sync triggered').toString();
+    } catch (e) {
+      return 'Sync error: $e';
+    }
+  }
+
+  static Future<String> scanRecentSmsInbox() async {
+    try {
+      final res = await _channel.invokeMethod('scanInbox');
+      return (res ?? 'Inbox scanned').toString();
+    } catch (e) {
+      return 'Scan error: $e';
+    }
+  }
+
+  static Future<void> requestSmsPermission() async {
+    try {
+      await _channel.invokeMethod('requestSmsPermission');
+    } catch (_) {}
+  }
+
+  static Future<void> openNotificationListenerSettings() async {
+    try {
+      await _channel.invokeMethod('openNotificationSettings');
+    } catch (_) {}
+  }
+
+  static Future<void> requestIgnoreBatteryOptimizations() async {
+    try {
+      await _channel.invokeMethod('requestBatteryOptimization');
+    } catch (_) {}
+  }
+
+  static Future<void> clearLogs() async {
+    try {
+      await _channel.invokeMethod('clearLogs');
+    } catch (_) {}
+  }
+}

@@ -1,0 +1,374 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../services/gateway_api.dart';
+import 'feed_screen.dart';
+import 'setup_wizard_screen.dart';
+
+class DashboardScreen extends StatefulWidget {
+  final ShadowPaySession session;
+  final ValueChanged<ShadowPaySession> onSessionUpdated;
+  final VoidCallback onLoggedOut;
+
+  const DashboardScreen({
+    super.key,
+    required this.session,
+    required this.onSessionUpdated,
+    required this.onLoggedOut,
+  });
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  int _tabIndex = 0;
+  Map<String, dynamic> _status = {};
+  bool _busy = false;
+  Timer? _pollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStatus();
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _refreshStatus());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshStatus() async {
+    final s = await GatewayBridge.getEngineStatus();
+    if (mounted) setState(() => _status = s);
+  }
+
+  Future<void> _toggleService() async {
+    setState(() => _busy = true);
+    final running = _status['serviceRunning'] == true;
+    if (running) {
+      await GatewayBridge.stopForegroundService();
+    } else {
+      await GatewayBridge.syncNativeConfig(widget.session);
+      await GatewayBridge.startForegroundService();
+    }
+    await Future.delayed(const Duration(milliseconds: 500));
+    await _refreshStatus();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _updateToggle({bool? ezcash, bool? bank}) async {
+    final next = ShadowPaySession(
+      serverUrl: widget.session.serverUrl,
+      email: widget.session.email,
+      deviceId: widget.session.deviceId,
+      deviceToken: widget.session.deviceToken,
+      deviceSecret: widget.session.deviceSecret,
+      merchantId: widget.session.merchantId,
+      merchantName: widget.session.merchantName,
+      planChannels: widget.session.planChannels,
+      sourceMode: widget.session.sourceMode,
+      ezcashNumber: widget.session.ezcashNumber,
+      enabledEzcash: ezcash ?? widget.session.enabledEzcash,
+      enabledBank: bank ?? widget.session.enabledBank,
+    );
+    await GatewayBridge.saveSession(next);
+    widget.onSessionUpdated(next);
+  }
+
+  Future<void> _syncNow() async {
+    setState(() => _busy = true);
+    final msg = await GatewayBridge.triggerSyncNow();
+    await _refreshStatus();
+    if (mounted) {
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _scanInbox() async {
+    setState(() => _busy = true);
+    final msg = await GatewayBridge.scanRecentSmsInbox();
+    await _refreshStatus();
+    if (mounted) {
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _logout() async {
+    await GatewayBridge.clearSession();
+    widget.onLoggedOut();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = [
+      _buildHomeTab(),
+      const FeedScreen(),
+      SetupWizardScreen(status: _status, onRefresh: _refreshStatus),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF141229),
+        elevation: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('ShadowPay LK', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+            Text(
+              widget.session.merchantName,
+              style: const TextStyle(fontSize: 11, color: Color(0xFF34D399)),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Sign Out',
+            icon: const Icon(Icons.logout_rounded, color: Colors.white70),
+            onPressed: _logout,
+          ),
+        ],
+      ),
+      body: pages[_tabIndex],
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: const Color(0xFF141229),
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) {
+          setState(() => _tabIndex = i);
+          _refreshStatus();
+        },
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.dashboard_rounded), label: 'Monitor'),
+          NavigationDestination(icon: Icon(Icons.receipt_long_rounded), label: 'Live Feed'),
+          NavigationDestination(icon: Icon(Icons.verified_user_rounded), label: '24/7 Setup'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeTab() {
+    final running = _status['serviceRunning'] == true;
+    final smsOk = _status['smsPermission'] == true;
+    final notifOk = _status['notificationAccess'] == true;
+    final battOk = _status['batteryOptimizationIgnored'] == true;
+    final synced = (_status['syncedCount'] ?? 0).toString();
+    final pending = (_status['pendingCount'] ?? 0).toString();
+    final failed = (_status['failedCount'] ?? 0).toString();
+    final battery = _status['batteryPercent'] ?? 0;
+
+    return RefreshIndicator(
+      onRefresh: _refreshStatus,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // Hero Status Card
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141229),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: running ? const Color(0xFF10B981).withOpacity(0.55) : Colors.amber.withOpacity(0.45),
+              ),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: running ? const Color(0xFF10B981) : Colors.amber,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          running ? '24/7 MONITORING ACTIVE' : 'MONITORING PAUSED',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            color: running ? const Color(0xFF34D399) : Colors.amberAccent,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text('🔋 $battery%', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    _metricBox('SYNCED', synced, const Color(0xFF34D399)),
+                    const SizedBox(width: 10),
+                    _metricBox('QUEUED', pending, const Color(0xFF38BDF8)),
+                    const SizedBox(width: 10),
+                    _metricBox('FAILED', failed, const Color(0xFFF43F5E)),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: _busy ? null : _toggleService,
+                    icon: Icon(running ? Icons.pause_circle_outline : Icons.play_circle_outline),
+                    label: Text(
+                      running ? 'PAUSE 24/7 SYNC SERVICE' : 'START 24/7 SYNC SERVICE',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: running ? Colors.amber.shade700 : const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          if (!smsOk || !battOk || (widget.session.allowsBank && !notifOk))
+            InkWell(
+              onTap: () => setState(() => _tabIndex = 2),
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.amber.withOpacity(0.45)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.warning_amber_rounded, color: Colors.amber),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Finish 24/7 Setup permissions (SMS, Bank Notifications & Battery) so Android never misses a payment!',
+                        style: TextStyle(color: Colors.amberAccent, fontSize: 12),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right, color: Colors.amber),
+                  ],
+                ),
+              ),
+            ),
+
+          // Active Channels (Strictly Gated by Plan!)
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141229),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ACTIVE CHANNELS (${widget.session.planChannels.replaceAll('_', ' ').toUpperCase()})',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white54),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Dialog eZ Cash SMS', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(
+                    widget.session.allowsEzCash
+                        ? 'Captures incoming eZ Cash RN alerts permanently'
+                        : 'Not included in your current plan (Bank Only)',
+                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                  ),
+                  value: widget.session.allowsEzCash && widget.session.enabledEzcash,
+                  activeColor: const Color(0xFF10B981),
+                  onChanged: widget.session.allowsEzCash ? (v) => _updateToggle(ezcash: v) : null,
+                ),
+                const Divider(color: Colors.white10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('All Sri Lankan Banks', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(
+                    widget.session.allowsBank
+                        ? 'BOC, ComBank, Sampath, HNB, People\'s, NDB, FriMi & 12 more'
+                        : 'Not included in your current plan (eZ Cash Only)',
+                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                  ),
+                  value: widget.session.allowsBank && widget.session.enabledBank,
+                  activeColor: const Color(0xFF38BDF8),
+                  onChanged: widget.session.allowsBank ? (v) => _updateToggle(bank: v) : null,
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Quick Actions
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _syncNow,
+                  icon: const Icon(Icons.sync_rounded, size: 18),
+                  label: const Text('Sync Queue Now'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF38BDF8),
+                    side: const BorderSide(color: Color(0xFF38BDF8)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _scanInbox,
+                  icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+                  label: const Text('Scan Missed SMS'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF34D399),
+                    side: const BorderSide(color: Color(0xFF34D399)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metricBox(String label, String value, Color accent) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF0B0A14),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white10),
+        ),
+        child: Column(
+          children: [
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: accent)),
+            const SizedBox(height: 4),
+            Text(label, style: const TextStyle(fontSize: 10, color: Colors.white54, fontWeight: FontWeight.w700)),
+          ],
+        ),
+      ),
+    );
+  }
+}
