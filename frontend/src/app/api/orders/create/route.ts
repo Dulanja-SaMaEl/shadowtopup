@@ -7,6 +7,8 @@ import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import { sendPurchaseReceiptEmail } from '@/lib/emailService';
 import { checkAndNotifyLowStock } from '@/lib/stockMonitor';
 import { getRestockAlert } from '@/lib/restockAlertService';
+import { SHADOW_MASTER_MERCHANT_ID } from '@/lib/ezcashPartnerStore';
+import { verifyAndClaimBankReceipt } from '@/lib/shadowPayStore';
 import {
   EnrichedShellAccount,
   getUCBotCodeForRegion,
@@ -277,6 +279,8 @@ export async function POST(request: NextRequest) {
       paymentMethod = 'bank_transfer',
       receiptUrl = null,
       ezCashTrxId = null,
+      bankReferenceCode = null,
+      bankExpectedAmount = null,
       items,
     } = body;
 
@@ -1024,7 +1028,209 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      // 3. BANK TRANSFER BATCH CHECKOUT
+      // 3. BANK TRANSFER BATCH CHECKOUT (ShadowPay LK Auto-Verify via Reference Code + Unique Sub-Amount!)
+      const cleanBankRef = bankReferenceCode ? String(bankReferenceCode).trim().toUpperCase() : '';
+      const exactBankAmt =
+        bankExpectedAmount !== undefined && bankExpectedAmount !== null && bankExpectedAmount !== ''
+          ? Number(bankExpectedAmount)
+          : null;
+
+      if (cleanBankRef) {
+        const bankVerify = await verifyAndClaimBankReceipt({
+          merchantId: SHADOW_MASTER_MERCHANT_ID,
+          referenceCode: cleanBankRef,
+          exactAmount: exactBankAmt,
+          minAmount: totalAmount,
+          claimedByRef: `site_cart:${authUser.email}`,
+          dryRun: false,
+        });
+
+        if (!bankVerify.success || !bankVerify.transaction) {
+          return NextResponse.json(
+            {
+              success: false,
+              message:
+                bankVerify.message ||
+                `Bank transfer not detected yet for Reference ${cleanBankRef}. Wait 20–40 seconds after transferring and click Verify & Pay again.`,
+            },
+            { status: 400 }
+          );
+        }
+
+        const paidBankAmt = Number(bankVerify.transaction.amount || totalAmount);
+        const bankLabel = `${bankVerify.transaction.bank_name} (${cleanBankRef})`;
+
+        if (stockDeficitMessage) {
+          const { data: profData } = await adminSupabase
+            .from('profiles')
+            .select('wallet_balance')
+            .eq('id', authUser.id)
+            .single();
+          const curBal = parseFloat(profData?.wallet_balance || 0);
+          const newBal = Math.round((curBal + paidBankAmt) * 100) / 100;
+          await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', authUser.id);
+          await insertWalletRefundTx(adminSupabase, {
+            user_id: authUser.id,
+            amount: paidBankAmt,
+            balance_after: newBal,
+            description: `Bank Transfer ${bankLabel} credited to Shadow Wallet: ${stockDeficitMessage}`,
+          });
+          checkAndNotifyLowStock(adminSupabase).catch(() => {});
+          return NextResponse.json(
+            {
+              success: false,
+              refunded_to_wallet: true,
+              message: `Bank transfer verified (LKR ${paidBankAmt.toFixed(2)}), but Garena Shell stock is currently insufficient (${stockDeficitMessage}). Your full payment has been safely credited to your Shadow Wallet!`,
+            },
+            { status: 400 }
+          );
+        }
+
+        const bankOrders: any[] = [];
+        let lastBankTxId = cleanBankRef;
+        let lastBankNick = '';
+        const deliveredBank: any[] = [];
+        const failedBank: { item: any; reason: string }[] = [];
+        const reviewBank: { item: any; reason: string }[] = [];
+        let failedBankRefund = 0;
+
+        const { results: bResults, accountUpdates: bAccUpdates } = await dispatchCartTopups(
+          routedExpandedItems,
+          fallbackMyAccount
+        );
+
+        for (const r of bResults) {
+          const it: any = r.item;
+          const bSuffix = r.bundleNote ? ` | ${r.bundleNote}` : '';
+          if (r.outcome === 'delivered') {
+            if (r.transactionId) lastBankTxId = r.transactionId;
+            if (r.playerNickname) lastBankNick = r.playerNickname;
+            deliveredBank.push(it);
+            const { data: ord } = await adminSupabase
+              .from('orders')
+              .insert([
+                {
+                  user_id: authUser.id,
+                  total_amount: it.unitPrice,
+                  status: 'completed',
+                  free_fire_player_id: it.playerUid,
+                  package_name: it.packageName,
+                  payment_method: 'bank_transfer',
+                  admin_note: `ShadowPay Bank Auto-Verified | ${bankLabel} | Paid LKR ${paidBankAmt.toFixed(2)} | Delivered via UCBot TxID: ${r.transactionId || ''}${bSuffix}`,
+                },
+              ])
+              .select();
+            if (ord && ord[0]) bankOrders.push(ord[0]);
+            await adminSupabase.from('purchase_transactions').insert([
+              {
+                user_id: authUser.id,
+                package_id: it.packageId,
+                package_name: it.packageName,
+                free_fire_player_id: it.playerUid,
+                shells_deducted: it.shellCost,
+                price_paid: it.unitPrice,
+                price_tier: userRole,
+                status: 'completed',
+                payment_method: 'bank_transfer',
+              },
+            ]);
+          } else if (r.outcome === 'review') {
+            reviewBank.push({ item: it, reason: r.reason });
+            const { data: ord } = await adminSupabase
+              .from('orders')
+              .insert([
+                {
+                  user_id: authUser.id,
+                  total_amount: it.unitPrice,
+                  status: 'pending',
+                  free_fire_player_id: it.playerUid,
+                  package_name: it.packageName,
+                  payment_method: 'bank_transfer',
+                  admin_note: `ShadowPay Bank Auto-Verified (${bankLabel}) | MANUAL REVIEW: ${r.reason}${bSuffix}`,
+                },
+              ])
+              .select();
+            if (ord && ord[0]) bankOrders.push(ord[0]);
+          } else {
+            failedBank.push({ item: it, reason: r.reason });
+            failedBankRefund += it.unitPrice;
+            const ord = await insertRefundedOrder(adminSupabase, {
+              user_id: authUser.id,
+              total_amount: it.unitPrice,
+              free_fire_player_id: it.playerUid,
+              package_name: it.packageName,
+              payment_method: 'bank_transfer',
+              admin_note: `ShadowPay Bank Auto-Verified (${bankLabel}) | Delivery failed & refunded LKR ${it.unitPrice} to Shadow Wallet: ${r.reason}${bSuffix}`,
+            });
+            if (ord) bankOrders.push(ord);
+          }
+        }
+
+        for (const upd of bAccUpdates.values()) {
+          await syncShellAccountBalance(adminSupabase, upd.account, upd.postBalance, upd.shellsUsed);
+        }
+
+        if (failedBankRefund > 0) {
+          const { data: profData } = await adminSupabase
+            .from('profiles')
+            .select('wallet_balance')
+            .eq('id', authUser.id)
+            .single();
+          const curBal = parseFloat(profData?.wallet_balance || 0);
+          const newBal = Math.round((curBal + failedBankRefund) * 100) / 100;
+          await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', authUser.id);
+          await insertWalletRefundTx(adminSupabase, {
+            user_id: authUser.id,
+            amount: failedBankRefund,
+            balance_after: newBal,
+            description: `Refund for failed Bank Transfer (${cleanBankRef}) item(s)`,
+          });
+        }
+
+        checkAndNotifyLowStock(adminSupabase).catch(() => {});
+
+        if (deliveredBank.length === 0 && reviewBank.length === 0) {
+          return NextResponse.json(
+            {
+              success: false,
+              refunded_to_wallet: true,
+              message: `Bank transfer verified (${bankLabel}), but delivery failed. LKR ${failedBankRefund.toLocaleString()} has been credited to your Shadow Wallet!`,
+              orders: bankOrders,
+            },
+            { status: 400 }
+          );
+        }
+
+        if (authUser.email) {
+          sendPurchaseReceiptEmail(authUser.email, {
+            orderId: bankOrders[0]?.id ? String(bankOrders[0].id).slice(0, 8).toUpperCase() : cleanBankRef,
+            transactionId: lastBankTxId,
+            packageName: expandedItems.length === 1 ? expandedItems[0].packageName : `Batch Top-Up (${expandedItems.length} Items)`,
+            itemsDelivered: deliveredBank.map((i) => i.packageName).join(', '),
+            playerUid: deliveredBank[0]?.playerUid || expandedItems[0]?.playerUid,
+            playerNickname: lastBankNick,
+            amount: totalAmount - failedBankRefund,
+            paymentMethod: `Bank Transfer (${bankVerify.transaction.bank_name})`,
+            status: failedBank.length > 0 ? 'PARTIAL COMPLETED' : 'COMPLETED & DELIVERED',
+            resellerRole: userRole,
+          }).catch(() => {});
+        }
+
+        return NextResponse.json({
+          success: true,
+          status: failedBank.length > 0 ? 'partial' : 'completed',
+          message: `⚡ Bank Transfer Verified (${bankLabel})! ${deliveredBank.length} package(s) delivered instantly.`,
+          orders: bankOrders,
+          transactionId: lastBankTxId,
+          playerNickname: lastBankNick,
+          totalAmount: totalAmount - failedBankRefund,
+          refundedAmount: failedBankRefund,
+          deliveredItems: deliveredBank.map((i) => i.packageName),
+          refundedItems: failedBank.map((f) => f.item.packageName),
+        });
+      }
+
+      // Legacy fallback if slip uploaded without reference code
       const createdOrders = [];
       for (const it of expandedItems) {
         const { data: ord } = await adminSupabase.from('orders').insert([{
@@ -1543,6 +1749,138 @@ export async function POST(request: NextRequest) {
           created_at: new Date().toISOString(),
         }]);
       } catch {}
+    } else if (paymentMethod === 'bank_transfer' && bankReferenceCode && String(bankReferenceCode).trim()) {
+      // 4.C Handle ShadowPay LK Automated Bank Transfer Verification + Instant UCBot Delivery (NO SLIP NEEDED!)
+      const cleanBankRef = String(bankReferenceCode).trim().toUpperCase();
+      const exactBankAmt =
+        bankExpectedAmount !== undefined && bankExpectedAmount !== null && bankExpectedAmount !== ''
+          ? Number(bankExpectedAmount)
+          : null;
+
+      const bankVerify = await verifyAndClaimBankReceipt({
+        merchantId: SHADOW_MASTER_MERCHANT_ID,
+        referenceCode: cleanBankRef,
+        exactAmount: exactBankAmt,
+        minAmount: amountToDeduct,
+        claimedByRef: `site_order:${authUser.email}:${sanitizedPlayerUid}`,
+        dryRun: false,
+      });
+
+      if (!bankVerify.success || !bankVerify.transaction) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              bankVerify.message ||
+              `Bank transfer not detected yet for Reference ${cleanBankRef}. Wait 20–40 seconds after transferring and tap Verify & Pay again.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const paidBankAmt = Number(bankVerify.transaction.amount || amountToDeduct);
+      const bankTag = `ShadowPay Bank Auto-Verified | ${bankVerify.transaction.bank_name} | Ref: ${cleanBankRef} | Paid: LKR ${paidBankAmt.toFixed(2)}`;
+
+      const singleRegionBk = singleRoute.region;
+      const effectiveShellCostBk = singleRoute.shellCost;
+      const shellCodeBk = singleRoute.shellCode;
+      const pickBk = selectShellAccountForRoute(singleShellAccounts, singleRoute, effectiveShellCostBk);
+      const targetShellAcc: any = pickBk.account;
+
+      if (!targetShellAcc || (targetShellAcc.available_balance ?? 0) < effectiveShellCostBk) {
+        const { data: profData } = await adminSupabase
+          .from('profiles')
+          .select('wallet_balance')
+          .eq('id', effectiveUserId)
+          .single();
+        const curBal = parseFloat(profData?.wallet_balance || 0);
+        const newBal = Math.round((curBal + paidBankAmt) * 100) / 100;
+        await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', effectiveUserId);
+        await insertWalletRefundTx(adminSupabase, {
+          user_id: effectiveUserId,
+          amount: paidBankAmt,
+          balance_after: newBal,
+          description: `${bankTag} — Credited to Shadow Wallet due to insufficient ${singleRegionBk} Garena Shell stock.`,
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            refunded_to_wallet: true,
+            message: `Bank transfer verified (LKR ${paidBankAmt.toFixed(2)}), but ${singleRegionBk} Garena Shell stock is currently insufficient. Your payment has been safely credited to your Shadow Wallet!`,
+          },
+          { status: 400 }
+        );
+      }
+
+      let ucBotRes: any = null;
+      try {
+        const shellAutocode = resolveShellAutocode(targetShellAcc);
+        const targetPackageIdentifier =
+          dbPackage.package_code && String(dbPackage.package_code).trim()
+            ? String(dbPackage.package_code).trim()
+            : verifiedPackageName;
+        ucBotRes = await executeUCBotTopup(
+          sanitizedPlayerUid,
+          targetPackageIdentifier,
+          'sg',
+          targetShellAcc?.account_username || (singleRegionBk === 'MY' ? process.env.GARENA_SHELL_USERNAME || '' : ''),
+          targetShellAcc?.password || (singleRegionBk === 'MY' ? process.env.GARENA_SHELL_PASSWORD || '' : ''),
+          shellAutocode,
+          shellCodeBk
+        );
+        topupDispatchMsg = `${bankTag} | [${singleRegionBk}:${shellCodeBk}] ${ucBotRes.message}`;
+      } catch (e: any) {
+        ucBotRes = { success: false, message: `UC Bot network error: ${e.message}` };
+      }
+
+      if (!ucBotRes || !ucBotRes.success) {
+        if (typeof ucBotRes?.postBalance === 'number') {
+          await syncShellAccountBalance(adminSupabase, targetShellAcc, ucBotRes.postBalance, 0);
+        }
+        const { data: profData } = await adminSupabase
+          .from('profiles')
+          .select('wallet_balance')
+          .eq('id', effectiveUserId)
+          .single();
+        const curBal = parseFloat(profData?.wallet_balance || 0);
+        const newBal = Math.round((curBal + paidBankAmt) * 100) / 100;
+        await adminSupabase.from('profiles').update({ wallet_balance: newBal }).eq('id', effectiveUserId);
+        await insertWalletRefundTx(adminSupabase, {
+          user_id: effectiveUserId,
+          amount: paidBankAmt,
+          balance_after: newBal,
+          description: `Refund for failed Bank Transfer (${cleanBankRef}) order: ${verifiedPackageName} (UID: ${sanitizedPlayerUid}).`,
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            refunded_to_wallet: true,
+            message: `Bank transfer verified (LKR ${paidBankAmt.toFixed(2)}), but Garena top-up failed (${ucBotRes?.message || 'Service busy'}). Your full payment has been safely credited to your Shadow Wallet!`,
+          },
+          { status: 400 }
+        );
+      }
+
+      initialStatus = 'completed';
+      ucBotSuccessData = ucBotRes;
+      actualShellsDeducted =
+        typeof ucBotRes.balanceUsed === 'number' && ucBotRes.balanceUsed > 0 ? ucBotRes.balanceUsed : effectiveShellCostBk;
+
+      const newShellBal =
+        typeof ucBotRes.postBalance === 'number'
+          ? ucBotRes.postBalance
+          : Math.max(0, (targetShellAcc?.available_balance ?? 6508) - actualShellsDeducted);
+
+      if (targetShellAcc && targetShellAcc.id && !String(targetShellAcc.id).startsWith('shell_fallback')) {
+        await adminSupabase
+          .from('shell_accounts')
+          .update({
+            available_balance: newShellBal,
+            last_synced_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', targetShellAcc.id);
+      }
     }
 
     // 5. Insert Order into Database
@@ -1625,7 +1963,7 @@ export async function POST(request: NextRequest) {
 
     // Asynchronously send purchase receipt email and check low stock
     if (authUser.email) {
-      const isInstant = paymentMethod === 'shadow_wallet' || (paymentMethod === 'ez_cash' && initialStatus === 'completed');
+      const isInstant = initialStatus === 'completed';
       const readableMethod = paymentMethod === 'shadow_wallet' 
         ? 'Shadow Wallet' 
         : paymentMethod === 'ez_cash' 
@@ -1640,7 +1978,7 @@ export async function POST(request: NextRequest) {
 
       sendPurchaseReceiptEmail(authUser.email, {
         orderId: insertedOrder?.id ? String(insertedOrder.id).slice(0, 8).toUpperCase() : `ORD_${Date.now().toString().slice(-6)}`,
-        transactionId: ucBotSuccessData?.transactionId || (ezCashTrxId ? String(ezCashTrxId) : undefined),
+        transactionId: ucBotSuccessData?.transactionId || (ezCashTrxId ? String(ezCashTrxId) : bankReferenceCode ? String(bankReferenceCode) : undefined),
         packageName: verifiedPackageName,
         itemsDelivered: ucBotSuccessData?.items || verifiedPackageName,
         playerUid: sanitizedPlayerUid,
@@ -1652,14 +1990,14 @@ export async function POST(request: NextRequest) {
       }).catch((e) => console.warn('[EmailReceipt] Single checkout error:', e));
     }
 
-    if (paymentMethod === 'shadow_wallet' || paymentMethod === 'ez_cash') {
+    if (initialStatus === 'completed') {
       checkAndNotifyLowStock(adminSupabase).catch((e) => console.warn('[StockMonitor] Single checkout error:', e));
     }
 
     return NextResponse.json({
       success: true,
-      message: (paymentMethod === 'shadow_wallet' || paymentMethod === 'ez_cash') 
-        ? `⚡ Topup Delivered Instantly! ${ucBotSuccessData?.items || verifiedPackageName} successfully credited to ${ucBotSuccessData?.playerNickname || sanitizedPlayerUid}.` 
+      message: initialStatus === 'completed'
+        ? `⚡ Topup Delivered Instantly! ${ucBotSuccessData?.items || verifiedPackageName} successfully credited to ${ucBotSuccessData?.playerNickname || sanitizedPlayerUid}.`
         : 'Order created successfully in database',
       order: insertedOrder,
       transactionId: ucBotSuccessData?.transactionId,

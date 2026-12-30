@@ -43,6 +43,12 @@ class BankNotificationListenerService : NotificationListenerService() {
 
         val matchedKeyword = bankPackageKeywords.firstOrNull { pkg.contains(it) } ?: return
 
+        // Strict channel gating before even reading notification body:
+        val prefs = applicationContext.getSharedPreferences(SyncEngine.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val isEzPkg = matchedKeyword == "ezcash" || matchedKeyword == "dialog"
+        if (isEzPkg && !prefs.getBoolean("enabledEzcash", false)) return
+        if (!isEzPkg && !prefs.getBoolean("enabledBank", false)) return
+
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()

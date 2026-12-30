@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  getDeviceAllowedChannels,
   getMerchantById,
   ingestEzCashReceipt,
   isMerchantExpired,
-  merchantAllowsBank,
-  merchantAllowsEzCash,
 } from '@/lib/ezcashPartnerStore';
 import { parseGatewayAlert } from '@/lib/bankSmsParser';
 import {
@@ -83,8 +82,9 @@ export async function POST(request: NextRequest) {
       : [parsedBody];
 
     const appConfig = await getShadowPayAppConfig();
-    const allowEz = merchantAllowsEzCash(merchant.plan_channels) && device.enabled_ezcash;
-    const allowBank = merchantAllowsBank(merchant.plan_channels) && device.enabled_bank;
+    const { allowDeviceEzCash, allowDeviceBank } = getDeviceAllowedChannels(merchant);
+    const allowEz = allowDeviceEzCash && device.enabled_ezcash;
+    const allowBank = allowDeviceBank && device.enabled_bank;
 
     const results: any[] = [];
     let syncedCount = 0;

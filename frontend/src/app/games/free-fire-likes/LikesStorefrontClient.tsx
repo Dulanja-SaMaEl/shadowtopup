@@ -32,6 +32,7 @@ import {
   BankTransferLogo,
   GenieLogo,
 } from '@/components/PaymentLogos';
+import ShadowPayBankRefBox, { ActiveBankPayIntent } from '@/components/ShadowPayBankRefBox';
 import type { LikeOrderRecord, LikePackageConfig } from '@/lib/ffLikesStore';
 import type { LikesCheckIdResult } from '@/lib/ffLikesService';
 
@@ -62,6 +63,7 @@ export default function LikesStorefrontClient({ initialConfig }: { initialConfig
   // Step 2: Package selection
   const [pkgTab, setPkgTab] = useState<'instant' | 'subscription'>('instant');
   const [selectedPkgKey, setSelectedPkgKey] = useState<string>(initialConfig.packages[0]?.key || 'like_100');
+  const [bankIntent, setBankIntent] = useState<ActiveBankPayIntent | null>(null);
 
   // Step 3: Payment method (All 4 existing payment methods)
   const [paymentMethod, setPaymentMethod] = useState<'shadow_wallet' | 'dialog_pay' | 'ez_cash' | 'bank_transfer'>('shadow_wallet');
@@ -232,24 +234,11 @@ export default function LikesStorefrontClient({ initialConfig }: { initialConfig
         return;
       }
 
-      // 2. Bank Transfer — upload receipt first if attached
-      let uploadedReceiptUrl: string | null = null;
-      if (paymentMethod === 'bank_transfer') {
-        if (!receiptFile) {
-          setFeedback({ type: 'error', text: 'Please upload your bank transfer receipt slip before submitting.' });
-          setSubmitting(false);
-          return;
-        }
-        const formData = new FormData();
-        formData.append('file', receiptFile);
-        const upRes = await fetch('/api/upload-receipt', { method: 'POST', body: formData });
-        const upData = await upRes.json();
-        if (!upRes.ok || !upData.success || !upData.url) {
-          setFeedback({ type: 'error', text: upData.message || 'Receipt upload failed.' });
-          setSubmitting(false);
-          return;
-        }
-        uploadedReceiptUrl = upData.url;
+      // 2. Bank Transfer — ShadowPay LK Auto-Verify (No Slip Required!)
+      if (paymentMethod === 'bank_transfer' && !bankIntent?.reference_code) {
+        setFeedback({ type: 'error', text: 'Please wait for your Bank Reference Code to generate before verifying.' });
+        setSubmitting(false);
+        return;
       }
 
       // 3. Shadow Wallet / eZ Cash / Bank Transfer
@@ -267,7 +256,8 @@ export default function LikesStorefrontClient({ initialConfig }: { initialConfig
           playerUid: cleanUid,
           paymentMethod,
           ezCashTrxId: paymentMethod === 'ez_cash' ? ezCashTrxId.trim() : undefined,
-          receiptUrl: uploadedReceiptUrl,
+          bankReferenceCode: paymentMethod === 'bank_transfer' ? bankIntent?.reference_code : undefined,
+          bankExpectedAmount: paymentMethod === 'bank_transfer' ? bankIntent?.expected_amount_lkr : undefined,
         }),
       });
       const data = await res.json();
@@ -732,7 +722,7 @@ export default function LikesStorefrontClient({ initialConfig }: { initialConfig
                 <BankTransferLogo className="w-10 h-7" />
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-white">Direct Bank Transfer</p>
-                  <p className="text-[11px] font-mono text-slate-400">Upload slip • Admin verified</p>
+                  <p className="text-[11px] font-mono text-emerald-300">Auto Ref verify • Instant</p>
                 </div>
               </button>
             </div>
@@ -815,16 +805,13 @@ export default function LikesStorefrontClient({ initialConfig }: { initialConfig
                   </div>
                 )}
 
-                <label className="flex items-center justify-center gap-2 p-4 rounded-xl border border-dashed border-emerald-500/40 bg-[#110e24]/60 hover:bg-[#110e24] cursor-pointer text-xs text-slate-300 transition-colors">
-                  <Upload className="w-4 h-4 text-emerald-400" />
-                  <span>{receiptFile ? `Selected: ${receiptFile.name}` : 'Click to upload Bank Transfer Receipt (PNG / JPG / PDF)'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,.pdf"
-                    className="hidden"
-                    onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-                  />
-                </label>
+                <ShadowPayBankRefBox
+                  amount={basePrice}
+                  bankHint={activeBank?.bank_name}
+                  context="ff_likes"
+                  intent={bankIntent}
+                  onIntentChange={setBankIntent}
+                />
               </div>
             )}
           </div>

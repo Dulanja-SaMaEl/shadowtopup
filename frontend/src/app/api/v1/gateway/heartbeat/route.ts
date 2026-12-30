@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  getDeviceAllowedChannels,
   getMerchantById,
   isMerchantExpired,
-  merchantAllowsBank,
-  merchantAllowsEzCash,
 } from '@/lib/ezcashPartnerStore';
 import {
   findDeviceByRawToken,
@@ -57,8 +56,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: 'Merchant account not found.' }, { status: 404 });
     }
 
-    const planAllowsEz = merchantAllowsEzCash(merchant.plan_channels);
-    const planAllowsBank = merchantAllowsBank(merchant.plan_channels);
+    const { allowDeviceEzCash, allowDeviceBank } = getDeviceAllowedChannels(merchant);
 
     const patch: any = {
       last_heartbeat_at: new Date().toISOString(),
@@ -76,12 +74,9 @@ export async function POST(request: NextRequest) {
     if (typeof body.app_version === 'string' && body.app_version.trim()) {
       patch.app_version = body.app_version.trim().slice(0, 30);
     }
-    if (typeof body.enabled_ezcash === 'boolean') {
-      patch.enabled_ezcash = planAllowsEz ? body.enabled_ezcash : false;
-    }
-    if (typeof body.enabled_bank === 'boolean') {
-      patch.enabled_bank = planAllowsBank ? body.enabled_bank : false;
-    }
+    // Always clamp device toggles to what this merchant's plan + eZ Cash source mode permits
+    patch.enabled_ezcash = allowDeviceEzCash ? (typeof body.enabled_ezcash === 'boolean' ? body.enabled_ezcash : device.enabled_ezcash) : false;
+    patch.enabled_bank = allowDeviceBank ? (typeof body.enabled_bank === 'boolean' ? body.enabled_bank : device.enabled_bank) : false;
 
     const updated = await updateGatewayDevice(device.id, patch);
     const appConfig = await getShadowPayAppConfig();
@@ -103,8 +98,10 @@ export async function POST(request: NextRequest) {
         },
         device: {
           id: device.id,
-          enabled_ezcash: updated?.enabled_ezcash ?? device.enabled_ezcash,
-          enabled_bank: updated?.enabled_bank ?? device.enabled_bank,
+          enabled_ezcash: updated?.enabled_ezcash ?? patch.enabled_ezcash,
+          enabled_bank: updated?.enabled_bank ?? patch.enabled_bank,
+          allowed_ezcash: allowDeviceEzCash,
+          allowed_bank: allowDeviceBank,
           total_synced: updated?.total_synced ?? device.total_synced,
         },
         app_config: {

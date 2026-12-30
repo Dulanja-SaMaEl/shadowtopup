@@ -14,6 +14,8 @@ class ShadowPaySession {
   final String planChannels; // 'ezcash_only' | 'bank_only' | 'both'
   final String sourceMode; // 'shared_site_feed' | 'sms_forwarder'
   final String? ezcashNumber;
+  final bool allowedEzcash;
+  final bool allowedBank;
   final bool enabledEzcash;
   final bool enabledBank;
 
@@ -28,12 +30,15 @@ class ShadowPaySession {
     required this.planChannels,
     required this.sourceMode,
     this.ezcashNumber,
+    required this.allowedEzcash,
+    required this.allowedBank,
     required this.enabledEzcash,
     required this.enabledBank,
   });
 
-  bool get allowsEzCash => planChannels != 'bank_only';
-  bool get allowsBank => planChannels != 'ezcash_only';
+  bool get allowsEzCash => allowedEzcash;
+  bool get allowsBank => allowedBank;
+  bool get isSharedEzCashWithBank => planChannels == 'both' && sourceMode == 'shared_site_feed';
 
   Map<String, dynamic> toJson() => {
         'serverUrl': serverUrl,
@@ -46,24 +51,36 @@ class ShadowPaySession {
         'planChannels': planChannels,
         'sourceMode': sourceMode,
         'ezcashNumber': ezcashNumber,
+        'allowedEzcash': allowedEzcash,
+        'allowedBank': allowedBank,
         'enabledEzcash': enabledEzcash,
         'enabledBank': enabledBank,
       };
 
-  factory ShadowPaySession.fromJson(Map<String, dynamic> json) => ShadowPaySession(
-        serverUrl: (json['serverUrl'] ?? 'https://www.shadowstorelk.com').toString(),
-        email: (json['email'] ?? '').toString(),
-        deviceId: (json['deviceId'] ?? '').toString(),
-        deviceToken: (json['deviceToken'] ?? '').toString(),
-        deviceSecret: (json['deviceSecret'] ?? '').toString(),
-        merchantId: (json['merchantId'] ?? '').toString(),
-        merchantName: (json['merchantName'] ?? 'ShadowPay Client').toString(),
-        planChannels: (json['planChannels'] ?? 'both').toString(),
-        sourceMode: (json['sourceMode'] ?? 'sms_forwarder').toString(),
-        ezcashNumber: json['ezcashNumber']?.toString(),
-        enabledEzcash: json['enabledEzcash'] != false,
-        enabledBank: json['enabledBank'] != false,
-      );
+  factory ShadowPaySession.fromJson(Map<String, dynamic> json) {
+    final plan = (json['planChannels'] ?? 'both').toString();
+    final mode = (json['sourceMode'] ?? 'sms_forwarder').toString();
+    final mid = (json['merchantId'] ?? '').toString();
+    final isMaster = mid == '00000000-0000-0000-0000-000000000001';
+    final fallbackAllowedEz = isMaster || (plan != 'bank_only' && mode != 'shared_site_feed');
+    final fallbackAllowedBank = isMaster || plan != 'ezcash_only';
+    return ShadowPaySession(
+      serverUrl: (json['serverUrl'] ?? 'https://www.shadowstorelk.com').toString(),
+      email: (json['email'] ?? '').toString(),
+      deviceId: (json['deviceId'] ?? '').toString(),
+      deviceToken: (json['deviceToken'] ?? '').toString(),
+      deviceSecret: (json['deviceSecret'] ?? '').toString(),
+      merchantId: mid,
+      merchantName: (json['merchantName'] ?? 'ShadowPay Client').toString(),
+      planChannels: plan,
+      sourceMode: mode,
+      ezcashNumber: json['ezcashNumber']?.toString(),
+      allowedEzcash: json['allowedEzcash'] is bool ? json['allowedEzcash'] as bool : fallbackAllowedEz,
+      allowedBank: json['allowedBank'] is bool ? json['allowedBank'] as bool : fallbackAllowedBank,
+      enabledEzcash: json['enabledEzcash'] != false,
+      enabledBank: json['enabledBank'] != false,
+    );
+  }
 }
 
 class SyncLogItem {
@@ -173,6 +190,12 @@ class GatewayBridge {
 
     final dev = body['device'] as Map<String, dynamic>;
     final merch = body['merchant'] as Map<String, dynamic>;
+    final allowedEz = dev['allowed_ezcash'] is bool
+        ? dev['allowed_ezcash'] as bool
+        : (dev['enabled_ezcash'] != false);
+    final allowedBk = dev['allowed_bank'] is bool
+        ? dev['allowed_bank'] as bool
+        : (dev['enabled_bank'] != false);
 
     final session = ShadowPaySession(
       serverUrl: cleanBase,
@@ -185,8 +208,10 @@ class GatewayBridge {
       planChannels: (merch['plan_channels'] ?? 'both').toString(),
       sourceMode: (merch['source_mode'] ?? 'sms_forwarder').toString(),
       ezcashNumber: merch['ezcash_number']?.toString(),
-      enabledEzcash: dev['enabled_ezcash'] != false,
-      enabledBank: dev['enabled_bank'] != false,
+      allowedEzcash: allowedEz,
+      allowedBank: allowedBk,
+      enabledEzcash: allowedEz && dev['enabled_ezcash'] != false,
+      enabledBank: allowedBk && dev['enabled_bank'] != false,
     );
 
     await saveSession(session);

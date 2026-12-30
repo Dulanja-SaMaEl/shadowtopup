@@ -29,6 +29,7 @@ import {
   ShadowWalletLogo,
   BankTransferLogo,
 } from '@/components/PaymentLogos';
+import ShadowPayBankRefBox, { ActiveBankPayIntent } from '@/components/ShadowPayBankRefBox';
 import type { AccountsMarketplaceConfig, PublicAccountListing, AccountOrder } from '@/lib/accountsStore';
 
 interface Props {
@@ -64,6 +65,7 @@ export default function AccountDetailClient({ initialConfig, initialListing }: P
   const [selectedBankId, setSelectedBankId] = useState('');
   const [copiedBank, setCopiedBank] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [bankIntent, setBankIntent] = useState<ActiveBankPayIntent | null>(null);
   const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -172,23 +174,10 @@ export default function AccountDetailClient({ initialConfig, initialListing }: P
         return;
       }
 
-      let uploadedReceiptUrl: string | null = null;
-      if (paymentMethod === 'bank_transfer') {
-        if (!receiptFile) {
-          setFeedback({ type: 'error', text: 'Please upload your bank transfer slip before submitting.' });
-          setSubmitting(false);
-          return;
-        }
-        const formData = new FormData();
-        formData.append('file', receiptFile);
-        const upRes = await fetch('/api/accounts/upload-image', { method: 'POST', body: formData });
-        const upData = await upRes.json();
-        if (!upRes.ok || !upData.success || !upData.url) {
-          setFeedback({ type: 'error', text: upData.message || 'Receipt upload failed.' });
-          setSubmitting(false);
-          return;
-        }
-        uploadedReceiptUrl = upData.url;
+      if (paymentMethod === 'bank_transfer' && !bankIntent?.reference_code) {
+        setFeedback({ type: 'error', text: 'Please wait for your Bank Reference Code to generate before verifying.' });
+        setSubmitting(false);
+        return;
       }
 
       if (paymentMethod === 'ez_cash' && !ezCashTrxId.trim()) {
@@ -205,7 +194,8 @@ export default function AccountDetailClient({ initialConfig, initialListing }: P
           paymentMethod,
           customerWhatsapp: customerWhatsapp.trim(),
           ezCashTrxId: paymentMethod === 'ez_cash' ? ezCashTrxId.trim() : undefined,
-          receiptUrl: uploadedReceiptUrl,
+          bankReferenceCode: paymentMethod === 'bank_transfer' ? bankIntent?.reference_code : undefined,
+          bankExpectedAmount: paymentMethod === 'bank_transfer' ? bankIntent?.expected_amount_lkr : undefined,
           disclaimerAccepted: true,
         }),
       });
@@ -656,17 +646,13 @@ export default function AccountDetailClient({ initialConfig, initialListing }: P
                       </div>
                     )}
 
-                    <label className="block">
-                      <span className="text-[11px] font-mono text-slate-300 flex items-center gap-1.5 mb-1.5">
-                        <Upload className="w-3.5 h-3.5 text-emerald-400" /> Upload Bank Transfer Receipt Slip *
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-                        className="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-purple-600/30 file:text-purple-200 file:text-xs file:font-bold hover:file:bg-purple-600/50"
-                      />
-                    </label>
+                    <ShadowPayBankRefBox
+                      amount={Number(listing.price_lkr)}
+                      bankHint={activeBank?.bank_name}
+                      context={`ff_account_${listing.listing_code}`}
+                      intent={bankIntent}
+                      onIntentChange={setBankIntent}
+                    />
                   </div>
                 )}
 

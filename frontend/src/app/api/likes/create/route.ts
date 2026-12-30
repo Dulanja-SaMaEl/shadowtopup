@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/authGuard';
 import { checkLikeUid, getLikesAccountStatus, isValidLikeUid } from '@/lib/ffLikesService';
 import { verifyEZCashTransaction } from '@/lib/ezcashService';
+import { SHADOW_MASTER_MERCHANT_ID } from '@/lib/ezcashPartnerStore';
+import { verifyAndClaimBankReceipt } from '@/lib/shadowPayStore';
 import {
   createLikeOrderRecord,
   executeLikeOrderDelivery,
@@ -398,8 +400,98 @@ export async function POST(request: NextRequest) {
     }
 
     // =========================================================================
-    // 3. DIRECT BANK TRANSFER (Receipt Upload + Admin Approval & Dispatch)
+    // 3. DIRECT BANK TRANSFER (ShadowPay LK Auto-Verify OR Legacy Receipt Slip)
     // =========================================================================
+    const bankReferenceCode = String(body.bankReferenceCode || '').trim().toUpperCase();
+    const bankExpectedAmount =
+      body.bankExpectedAmount !== undefined && body.bankExpectedAmount !== null && body.bankExpectedAmount !== ''
+        ? Number(body.bankExpectedAmount)
+        : null;
+
+    if (bankReferenceCode) {
+      const bankVerify = await verifyAndClaimBankReceipt({
+        merchantId: SHADOW_MASTER_MERCHANT_ID,
+        referenceCode: bankReferenceCode,
+        exactAmount: bankExpectedAmount,
+        minAmount: unitPrice,
+        claimedByRef: `ff_likes:${authUser.email}:${playerUid}`,
+        dryRun: false,
+      });
+
+      if (!bankVerify.success || !bankVerify.transaction) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              bankVerify.message ||
+              `Bank transfer not detected yet for Reference ${bankReferenceCode}. Wait 20–40 seconds after transferring and retry.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const paidAmount = Number(bankVerify.transaction.amount || unitPrice);
+      const createdOrder = await createLikeOrderRecord({
+        user_id: authUser.id,
+        customer_name: customerName,
+        customer_email: authUser.email,
+        player_uid: playerUid,
+        player_nickname: verifiedNickname,
+        package_key: pkg.key,
+        package_name: pkg.name,
+        order_type: pkg.orderType,
+        likes_requested: totalLikesRequested,
+        days: pkg.days,
+        likes_before: uidCheck.data?.current_likes ?? null,
+        likes_after: null,
+        likes_given: 0,
+        amount_lkr: unitPrice,
+        subtotal_lkr: unitPrice,
+        gateway_fee_lkr: 0,
+        provider_cost_usd: 0,
+        provider_units_charged: 0,
+        provider_balance_after: null,
+        provider_sub_id: null,
+        payment_method: 'bank_transfer',
+        payment_tx_id: bankReferenceCode,
+        receipt_url: null,
+        status: 'pending',
+        admin_note: `ShadowPay Bank Auto-Verified (${bankVerify.transaction.bank_name} | Ref: ${bankReferenceCode} | Paid LKR ${paidAmount.toFixed(2)})`,
+        error_message: null,
+        provider_response: null,
+      });
+
+      const { order: finalOrder, delivery } = await executeLikeOrderDelivery(createdOrder, config);
+      if (!delivery.delivered) {
+        const refundRes = await refundLikeOrderToWallet(
+          authUser.id,
+          paidAmount,
+          `Auto-Refund: FF Likes delivery failed after Bank Transfer (${bankReferenceCode}) — ${delivery.message}`
+        );
+        const refundedOrder = await updateLikeOrderRecord(finalOrder.id, {
+          status: 'refunded',
+          admin_note: `Bank Ref ${bankReferenceCode} refunded to Shadow Wallet (LKR ${paidAmount}) | ${delivery.message}`,
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            refunded: true,
+            newWalletBalance: refundRes.newBalance,
+            message: `Bank transfer verified, but Likes delivery failed (${delivery.message}). LKR ${paidAmount.toFixed(2)} credited to your Shadow Wallet.`,
+            order: refundedOrder || finalOrder,
+          },
+          { status: 400 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: `⚡ Bank Transfer Verified (${bankReferenceCode})! ${delivery.message}`,
+        order: finalOrder,
+        delivery,
+      });
+    }
+
     const bankOrder = await createLikeOrderRecord({
       user_id: authUser.id,
       customer_name: customerName,

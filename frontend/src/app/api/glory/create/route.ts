@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/authGuard';
 import { verifyEZCashTransaction } from '@/lib/ezcashService';
+import { SHADOW_MASTER_MERCHANT_ID } from '@/lib/ezcashPartnerStore';
+import { verifyAndClaimBankReceipt } from '@/lib/shadowPayStore';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { findLikeOrderByTxId } from '@/lib/ffLikesStore';
 import { findAccountOrderByTxId, sanitizeSafeUrl } from '@/lib/accountsStore';
@@ -363,11 +365,101 @@ export async function POST(request: NextRequest) {
     }
 
     // -------------------------------------------------------------------------
-    // 3. BANK TRANSFER
+    // 3. BANK TRANSFER (ShadowPay LK Auto-Verify OR Legacy Receipt Slip)
     // -------------------------------------------------------------------------
+    const bankReferenceCode = String(body.bankReferenceCode || '').trim().toUpperCase();
+    const bankExpectedAmount =
+      body.bankExpectedAmount !== undefined && body.bankExpectedAmount !== null && body.bankExpectedAmount !== ''
+        ? Number(body.bankExpectedAmount)
+        : null;
+
+    if (bankReferenceCode) {
+      const bankVerify = await verifyAndClaimBankReceipt({
+        merchantId: SHADOW_MASTER_MERCHANT_ID,
+        referenceCode: bankReferenceCode,
+        exactAmount: bankExpectedAmount,
+        minAmount: unitPrice,
+        claimedByRef: `ff_glory:${authUser.email}:${clanId}`,
+        dryRun: false,
+      });
+
+      if (!bankVerify.success || !bankVerify.transaction) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              bankVerify.message ||
+              `Bank transfer not detected yet for Reference ${bankReferenceCode}. Wait 20–40 seconds after transferring and retry.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const paidAmount = Number(bankVerify.transaction.amount || unitPrice);
+      const order = await createGloryOrderRecord({
+        user_id: authUser.id,
+        customer_name: customerName,
+        customer_email: authUser.email,
+        clan_id: clanId,
+        region: regionCfg.code,
+        package_key: pkg.key,
+        package_name: pkg.name,
+        credit_tier: regionCfg.tier || pkg.creditTier,
+        target_glory: pkg.targetGlory,
+        start_glory: 0,
+        current_glory: 0,
+        ffglory_group_id: null,
+        bot_count: 0,
+        uptime: null,
+        amount_lkr: unitPrice,
+        subtotal_lkr: unitPrice,
+        gateway_fee_lkr: 0,
+        provider_cost_usd: 0,
+        payment_method: 'bank_transfer',
+        payment_tx_id: bankReferenceCode,
+        receipt_url: null,
+        status: 'pending',
+        auto_stop_enabled: pkg.targetGlory > 0,
+        last_polled_at: null,
+        admin_note: `ShadowPay Bank Auto-Verified (${bankVerify.transaction.bank_name} | Ref: ${bankReferenceCode} | Paid LKR ${paidAmount.toFixed(2)})`,
+        error_message: null,
+        provider_response: null,
+        completed_at: null,
+      });
+
+      const { order: finalOrder, launch } = await executeGloryOrderLaunch(order, config);
+      if (!launch.launched) {
+        const refRes = await refundGloryOrderToWallet(
+          authUser.id,
+          paidAmount,
+          `Auto-Refund: FF Glory launch failed after Bank Transfer (${bankReferenceCode}) — ${launch.message}`
+        );
+        const refundedOrder = await updateGloryOrderRecord(finalOrder.id, {
+          status: 'refunded',
+          admin_note: `Bank Ref ${bankReferenceCode} refunded to Shadow Wallet (LKR ${paidAmount}) | ${launch.message}`,
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            refunded: true,
+            newWalletBalance: refRes.newBalance,
+            message: `Bank transfer verified, but Glory launch failed (${launch.message}). LKR ${paidAmount.toFixed(2)} credited to your Shadow Wallet.`,
+            order: refundedOrder || finalOrder,
+          },
+          { status: 400 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: `⚡ Bank Transfer Verified (${bankReferenceCode})! ${launch.message}`,
+        order: finalOrder,
+      });
+    }
+
     if (!receiptUrl) {
       return NextResponse.json(
-        { success: false, message: 'Please upload your bank transfer receipt slip.' },
+        { success: false, message: 'Bank Reference Code is required for automated verification.' },
         { status: 400 }
       );
     }

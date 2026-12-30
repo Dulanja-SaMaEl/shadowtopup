@@ -7,6 +7,7 @@ import { calculatePackagePrice, formatCurrency, getMembershipPeakSale } from '@/
 import { Diamond, Check, ShieldAlert, CreditCard, Landmark, Upload, Loader2, Crown, Calendar, Sparkles, Wallet, ShoppingCart, CheckCircle2, XCircle, AlertTriangle, Zap, Smartphone, Copy, X, RefreshCw, Clock } from 'lucide-react';
 import TransactionReceiptModal from './TransactionReceiptModal';
 import OrderProcessingModal from './OrderProcessingModal';
+import ShadowPayBankRefBox, { ActiveBankPayIntent } from './ShadowPayBankRefBox';
 import { useCart } from '@/context/CartContext';
 import { VisaLogo, MastercardLogo, EzCashLogo, ShadowWalletLogo, BankTransferLogo, GenieLogo } from './PaymentLogos';
 
@@ -44,6 +45,7 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [selectedBankId, setSelectedBankId] = useState<string>('');
   const [copiedBankAcc, setCopiedBankAcc] = useState<string | null>(null);
+  const [bankIntent, setBankIntent] = useState<ActiveBankPayIntent | null>(null);
 
   useEffect(() => {
     async function loadBankAccounts() {
@@ -378,25 +380,16 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
     }
 
     if (paymentMethod === 'bank_transfer') {
-      let receiptUrl = null;
-
-      if (receiptFile) {
-        try {
-          const formData = new FormData();
-          formData.append('image', receiptFile);
-          const uploadRes = await fetch('/api/upload-receipt', {
-            method: 'POST',
-            body: formData,
-          });
-          const uploadData = await uploadRes.json();
-          if (uploadData.success && uploadData.url) {
-            receiptUrl = uploadData.url;
-          }
-        } catch (e) {
-          console.error('Receipt upload error:', e);
-        }
+      if (!bankIntent?.reference_code) {
+        setMessage({
+          type: 'error',
+          text: 'Please wait for your Bank Reference Code to generate before verifying payment.',
+        });
+        setLoading(false);
+        return;
       }
 
+      setIsProcessingOrder(true);
       try {
         const res = await fetch('/api/orders/create', {
           method: 'POST',
@@ -407,41 +400,46 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
             playerUid: verifiedPlayerUid,
             totalAmount: price,
             paymentMethod: 'bank_transfer',
-            receiptUrl,
+            bankReferenceCode: bankIntent.reference_code,
+            bankExpectedAmount: bankIntent.expected_amount_lkr,
             priceTier: tier,
             shellCost: selectedPkg.shell_cost,
           }),
         });
 
         const data = await res.json();
+        setIsProcessingOrder(false);
         if (data.success) {
           setMessage({
             type: 'success',
-            text: 'Bank transfer order created successfully! Payment under verification by admin team.',
+            text: data.message || '⚡ Bank Transfer Verified & Delivered Instantly!',
           });
 
           setGeneratedReceipt({
-            orderId: data.order?.id ? String(data.order.id).slice(0, 8).toUpperCase() : Math.random().toString(36).slice(2, 10).toUpperCase(),
+            orderId: data.order?.id ? String(data.order.id).slice(0, 8).toUpperCase() : bankIntent.reference_code,
+            transactionId: data.transactionId || bankIntent.reference_code,
             packageName: selectedPkg.package_name,
+            itemsDelivered: data.items || selectedPkg.package_name,
             playerUid: verifiedPlayerUid,
+            playerNickname: data.playerNickname,
             amount: price,
-            paymentMethod: 'Bank Transfer',
-            status: 'PENDING VERIFICATION',
+            paymentMethod: `Bank Transfer (${bankIntent.reference_code})`,
+            status: data.status === 'completed' ? 'COMPLETED & DELIVERED' : 'PENDING VERIFICATION',
             date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
             time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
             customerName: authData.user?.user_metadata?.name || authData.user?.email?.split('@')[0].toUpperCase(),
             customerEmail: authData.user.email,
             storeName: userStoreName,
             resellerRole: effectiveRole,
-            receiptUrl: receiptUrl,
           });
-
+          setBankIntent(null);
           if (onCheckoutComplete) onCheckoutComplete();
         } else {
-          setMessage({ type: 'error', text: data.message || 'Order creation failed' });
+          setMessage({ type: 'error', text: data.message || 'Bank transfer not verified yet.' });
         }
       } catch (err) {
-        setMessage({ type: 'error', text: 'Failed to create bank transfer order' });
+        setIsProcessingOrder(false);
+        setMessage({ type: 'error', text: 'Failed to verify bank transfer order' });
       }
       setLoading(false);
     }
@@ -937,17 +935,13 @@ export default function PackageSelector({ packages, userRole, verifiedPlayerUid,
                 return null;
               })()}
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300">
-                  Upload Payment Receipt Slip
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#181335] file:text-purple-300 hover:file:bg-[#201b44] cursor-pointer"
-                />
-              </div>
+              <ShadowPayBankRefBox
+                amount={calculatePackagePrice(selectedPkg, effectiveRole)}
+                bankHint={(bankAccounts.find((b) => b.id === selectedBankId) || bankAccounts[0])?.bank_name}
+                context="diamond_topup"
+                intent={bankIntent}
+                onIntentChange={setBankIntent}
+              />
             </div>
           )}
 

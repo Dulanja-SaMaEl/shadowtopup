@@ -57,6 +57,22 @@ object SyncEngine {
         return token.isNotEmpty() && secret.isNotEmpty()
     }
 
+    fun isEzCashAlert(sender: String, message: String): Boolean {
+        val s = sender.lowercase()
+        val m = message.lowercase()
+        return s.contains("ezcash") || s.contains("ez cash") || s.contains("ez-cash") ||
+            s == "dialog" || s == "888" || s == "777" || m.contains("ez cash") || m.contains("ezcash")
+    }
+
+    fun isChannelEnabledForAlert(context: Context, sender: String, message: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val allowEz = prefs.getBoolean("enabledEzcash", false)
+        val allowBank = prefs.getBoolean("enabledBank", false)
+        if (!allowEz && !allowBank) return false
+        val isEz = isEzCashAlert(sender, message)
+        return if (isEz) allowEz else allowBank
+    }
+
     fun enqueueAndSyncAsync(
         context: Context,
         sender: String,
@@ -71,6 +87,11 @@ object SyncEngine {
 
         // Hard on-device anti-spoofing check for SMS
         if (sourceChannel == "sms" && isPersonalPhoneSender(trimmedSender)) {
+            return
+        }
+
+        // Strict on-device channel gating (e.g. bank-only or shared-eZCash+bank clients never capture/upload eZ Cash!)
+        if (!isChannelEnabledForAlert(appCtx, trimmedSender, trimmedMsg)) {
             return
         }
 
@@ -240,7 +261,18 @@ object SyncEngine {
                 setRequestProperty("X-Signature", signature)
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
-            conn.responseCode // trigger request
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val respText = conn.inputStream?.bufferedReader()?.use { it.readText() } ?: "{}"
+                val json = JSONObject(respText)
+                val dev = json.optJSONObject("device")
+                if (dev != null) {
+                    val editor = prefs.edit()
+                    if (dev.has("enabled_ezcash")) editor.putBoolean("enabledEzcash", dev.optBoolean("enabled_ezcash", false))
+                    if (dev.has("enabled_bank")) editor.putBoolean("enabledBank", dev.optBoolean("enabled_bank", false))
+                    editor.apply()
+                }
+            }
         } catch (_: Exception) {
         } finally {
             conn?.disconnect()
@@ -271,6 +303,7 @@ object SyncEngine {
                         val body = it.getString(1)?.trim() ?: continue
                         val dateMs = it.getLong(2)
                         if (isPersonalPhoneSender(sender) || body.length < 10) continue
+                        if (!isChannelEnabledForAlert(appCtx, sender, body)) continue
                         val safeBody = stripBalance(body)
                         val dedupeKey = sha256Hex("sms|$sender|$safeBody|${dateMs / 60000L}").take(32)
                         val rowId = db.enqueueAlert(dedupeKey, sender, safeBody, "sms", dateMs)

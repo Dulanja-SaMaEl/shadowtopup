@@ -9,6 +9,7 @@ import { Package, UserRole } from '@/types/database';
 import { OFFICIAL_GARENA_PACKAGES } from '@/lib/garenaPackages';
 import TransactionReceiptModal from '@/components/TransactionReceiptModal';
 import OrderProcessingModal from '@/components/OrderProcessingModal';
+import ShadowPayBankRefBox, { ActiveBankPayIntent } from '@/components/ShadowPayBankRefBox';
 import { VisaLogo, MastercardLogo, EzCashLogo, ShadowWalletLogo, BankTransferLogo, GenieLogo } from '@/components/PaymentLogos';
 
 export default function CartPage() {
@@ -32,6 +33,7 @@ export default function CartPage() {
   const [bankAccounts, setBankAccounts] = useState<any[]>([]);
   const [selectedBankId, setSelectedBankId] = useState<string>('');
   const [copiedBankAcc, setCopiedBankAcc] = useState<string | null>(null);
+  const [bankIntent, setBankIntent] = useState<ActiveBankPayIntent | null>(null);
 
   const ezCashReceiverNumber = process.env.NEXT_PUBLIC_EZCASH_NUMBER || '0765604635';
   const ezCashReceiverName = process.env.NEXT_PUBLIC_EZCASH_NAME || 'Shadow Store';
@@ -362,24 +364,14 @@ export default function CartPage() {
         window.location.href = data.paymentUrl;
         return;
       } else if (paymentMethod === 'bank_transfer') {
-        // 4. BANK TRANSFER CHECKOUT
-        let receiptUrl = null;
-        if (receiptFile) {
-          try {
-            const formData = new FormData();
-            formData.append('image', receiptFile);
-            const uploadRes = await fetch('/api/upload-receipt', {
-              method: 'POST',
-              body: formData,
-            });
-            const uploadData = await uploadRes.json();
-            if (uploadData.success && uploadData.url) {
-              receiptUrl = uploadData.url;
-            }
-          } catch (e) {
-            console.error('Receipt upload note:', e);
-          }
+        // 4. BANK TRANSFER CHECKOUT (ShadowPay LK Auto-Verify — No Slip Required!)
+        if (!bankIntent?.reference_code) {
+          setErrorMsg('Please wait for your Bank Transfer Reference Code to generate before verifying.');
+          setLoading(false);
+          return;
         }
+
+        setIsProcessingOrder(true);
 
         const res = await fetch('/api/orders/create', {
           method: 'POST',
@@ -394,32 +386,35 @@ export default function CartPage() {
               shellCost: item.shellCost || 0,
             })),
             paymentMethod: 'bank_transfer',
-            receiptUrl,
+            bankReferenceCode: bankIntent.reference_code,
+            bankExpectedAmount: bankIntent.expected_amount_lkr,
             priceTier: effectiveCartTier,
           }),
         });
 
         const data = await res.json();
         if (!data.success) {
-          throw new Error(data.message || 'Failed to create bank transfer order.');
+          throw new Error(data.message || 'Bank transfer not detected yet. Wait 20–40s and retry.');
         }
 
-        setSuccessMsg('Bank transfer orders created! Payment slip is under review by admin team.');
+        setSuccessMsg(data.message || `⚡ Bank Transfer Verified (${bankIntent.reference_code}) & Delivered Instantly!`);
 
         setGeneratedReceipt({
-          orderId: data.orders?.[0]?.id ? String(data.orders[0].id).slice(0, 8).toUpperCase() : `BT_${Date.now().toString().slice(-8)}`,
+          orderId: data.orders?.[0]?.id ? String(data.orders[0].id).slice(0, 8).toUpperCase() : bankIntent.reference_code,
+          transactionId: data.transactionId || bankIntent.reference_code,
           packageName: cartItems.length === 1 ? cartItems[0].packageName : `Batch Top-Up (${totalCount} Items)`,
+          itemsDelivered: Array.isArray(data.deliveredItems) ? data.deliveredItems.join(', ') : undefined,
           playerUid: cartItems[0].playerUid,
-          amount: effectiveCartTotal,
-          paymentMethod: 'Bank Transfer',
-          status: 'PENDING VERIFICATION',
+          playerNickname: data.playerNickname,
+          amount: typeof data.totalAmount === 'number' ? data.totalAmount : effectiveCartTotal,
+          paymentMethod: `Bank Transfer (${bankIntent.reference_code})`,
+          status: data.status === 'completed' ? 'COMPLETED & DELIVERED' : data.status === 'partial' ? 'PARTIAL COMPLETED' : 'PENDING VERIFICATION',
           date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
           time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
           customerName: authData.user?.user_metadata?.name || authData.user?.email?.split('@')[0].toUpperCase(),
           customerEmail: authData.user.email,
           storeName: userStoreName,
           resellerRole: userRole,
-          receiptUrl,
         });
 
         clearCart();
@@ -910,17 +905,13 @@ export default function CartPage() {
                       );
                     })()}
 
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-slate-300">
-                        Upload Payment Receipt Slip
-                      </label>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-                        className="w-full text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#181335] file:text-purple-300 hover:file:bg-[#201b44] cursor-pointer"
-                      />
-                    </div>
+                    <ShadowPayBankRefBox
+                      amount={effectiveCartTotal}
+                      bankHint={(bankAccounts.find((b) => b.id === selectedBankId) || bankAccounts[0])?.bank_name}
+                      context="cart_checkout"
+                      intent={bankIntent}
+                      onIntentChange={setBankIntent}
+                    />
                   </div>
                 )}
 

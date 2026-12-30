@@ -29,6 +29,7 @@ import {
   BankTransferLogo,
   GenieLogo,
 } from '@/components/PaymentLogos';
+import ShadowPayBankRefBox, { ActiveBankPayIntent } from '@/components/ShadowPayBankRefBox';
 import type { GloryOrderRecord, GloryPackageConfig, PublicFFGloryConfig } from '@/lib/ffGloryStore';
 
 const GATEWAY_FEE_PERCENT = 0.0275;
@@ -59,6 +60,7 @@ export default function GloryStorefrontClient({ initialConfig }: { initialConfig
   const [selectedBankId, setSelectedBankId] = useState('');
   const [copiedBank, setCopiedBank] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [bankIntent, setBankIntent] = useState<ActiveBankPayIntent | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -180,23 +182,10 @@ export default function GloryStorefrontClient({ initialConfig }: { initialConfig
         return;
       }
 
-      let uploadedReceiptUrl: string | null = null;
-      if (paymentMethod === 'bank_transfer') {
-        if (!receiptFile) {
-          setFeedback({ type: 'error', text: 'Please upload your bank transfer slip first.' });
-          setSubmitting(false);
-          return;
-        }
-        const fd = new FormData();
-        fd.append('file', receiptFile);
-        const upRes = await fetch('/api/accounts/upload-image', { method: 'POST', body: fd });
-        const upData = await upRes.json();
-        if (!upRes.ok || !upData.success || !upData.url) {
-          setFeedback({ type: 'error', text: upData.message || 'Receipt upload failed.' });
-          setSubmitting(false);
-          return;
-        }
-        uploadedReceiptUrl = upData.url;
+      if (paymentMethod === 'bank_transfer' && !bankIntent?.reference_code) {
+        setFeedback({ type: 'error', text: 'Please wait for your Bank Reference Code to generate before verifying.' });
+        setSubmitting(false);
+        return;
       }
 
       if (paymentMethod === 'ez_cash' && !ezCashTrxId.trim()) {
@@ -214,7 +203,8 @@ export default function GloryStorefrontClient({ initialConfig }: { initialConfig
           region,
           paymentMethod,
           ezCashTrxId: paymentMethod === 'ez_cash' ? ezCashTrxId.trim() : undefined,
-          receiptUrl: uploadedReceiptUrl,
+          bankReferenceCode: paymentMethod === 'bank_transfer' ? bankIntent?.reference_code : undefined,
+          bankExpectedAmount: paymentMethod === 'bank_transfer' ? bankIntent?.expected_amount_lkr : undefined,
           disclaimerAccepted: true,
         }),
       });
@@ -638,17 +628,13 @@ export default function GloryStorefrontClient({ initialConfig }: { initialConfig
                     </button>
                   </div>
                 )}
-                <label className="block">
-                  <span className="text-xs font-mono text-slate-300 flex items-center gap-1.5 mb-1.5">
-                    <Upload className="w-3.5 h-3.5 text-emerald-400" /> Upload Bank Transfer Slip *
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
-                    className="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-purple-600/30 file:text-purple-200 file:text-xs file:font-bold"
-                  />
-                </label>
+                <ShadowPayBankRefBox
+                  amount={basePrice}
+                  bankHint={activeBank?.bank_name}
+                  context="ff_glory"
+                  intent={bankIntent}
+                  onIntentChange={setBankIntent}
+                />
               </div>
             )}
           </div>

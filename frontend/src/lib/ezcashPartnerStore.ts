@@ -22,6 +22,29 @@ export function merchantAllowsBank(plan?: MerchantPlanChannels | null): boolean 
   return plan !== 'ezcash_only';
 }
 
+/**
+ * Determines which channels a paired Android phone is allowed to sync:
+ * - Shadow Store Master Phone always syncs BOTH (0765604635 + store banks).
+ * - External client with `bank_only` -> Bank ONLY.
+ * - External client with `both` + `shared_site_feed` (uses Shadow Store's eZ Cash number) -> Bank ONLY on their phone!
+ * - External client with `both` + `sms_forwarder` (own SIM) -> eZ Cash + Bank.
+ * - External client with `ezcash_only` + `sms_forwarder` (own SIM) -> eZ Cash ONLY.
+ * - External client with `ezcash_only` + `shared_site_feed` -> Neither (no phone app needed!).
+ */
+export function getDeviceAllowedChannels(
+  merchant: Pick<EzCashApiMerchant, 'id' | 'plan_channels' | 'source_mode'>
+): { allowDeviceEzCash: boolean; allowDeviceBank: boolean } {
+  const isMaster = isShadowMasterMerchant(merchant.id);
+  if (isMaster) {
+    return { allowDeviceEzCash: true, allowDeviceBank: true };
+  }
+  const planAllowsEz = merchantAllowsEzCash(merchant.plan_channels);
+  const planAllowsBank = merchantAllowsBank(merchant.plan_channels);
+  const allowDeviceEzCash = planAllowsEz && merchant.source_mode !== 'shared_site_feed';
+  const allowDeviceBank = planAllowsBank;
+  return { allowDeviceEzCash, allowDeviceBank };
+}
+
 export interface EzCashApiMerchant {
   id: string;
   name: string;

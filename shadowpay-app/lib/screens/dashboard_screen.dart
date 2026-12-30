@@ -70,8 +70,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       planChannels: widget.session.planChannels,
       sourceMode: widget.session.sourceMode,
       ezcashNumber: widget.session.ezcashNumber,
-      enabledEzcash: ezcash ?? widget.session.enabledEzcash,
-      enabledBank: bank ?? widget.session.enabledBank,
+      allowedEzcash: widget.session.allowedEzcash,
+      allowedBank: widget.session.allowedBank,
+      enabledEzcash: widget.session.allowsEzCash ? (ezcash ?? widget.session.enabledEzcash) : false,
+      enabledBank: widget.session.allowsBank ? (bank ?? widget.session.enabledBank) : false,
     );
     await GatewayBridge.saveSession(next);
     widget.onSessionUpdated(next);
@@ -266,7 +268,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
 
-          // Active Channels (Strictly Gated by Plan!)
+          // Active Channels (Strictly Gated by Plan + eZ Cash Source Mode!)
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
@@ -278,37 +280,67 @@ class _DashboardScreenState extends State<DashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'ACTIVE CHANNELS (${widget.session.planChannels.replaceAll('_', ' ').toUpperCase()})',
+                  'DEVICE SYNC CHANNELS (${widget.session.allowsEzCash && widget.session.allowsBank ? 'EZ CASH + BANK' : widget.session.allowsBank ? 'BANK TRANSFER ONLY' : widget.session.allowsEzCash ? 'EZ CASH ONLY' : 'SHARED CLOUD FEED'})',
                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white54),
                 ),
                 const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Dialog eZ Cash SMS', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                    widget.session.allowsEzCash
-                        ? 'Captures incoming eZ Cash RN alerts permanently'
-                        : 'Not included in your current plan (Bank Only)',
-                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                if (widget.session.allowsEzCash) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Dialog eZ Cash SMS', style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text(
+                      'Captures incoming eZ Cash RN alerts on this SIM permanently',
+                      style: TextStyle(fontSize: 11, color: Colors.white54),
+                    ),
+                    value: widget.session.enabledEzcash,
+                    activeColor: const Color(0xFF10B981),
+                    onChanged: (v) => _updateToggle(ezcash: v),
                   ),
-                  value: widget.session.allowsEzCash && widget.session.enabledEzcash,
-                  activeColor: const Color(0xFF10B981),
-                  onChanged: widget.session.allowsEzCash ? (v) => _updateToggle(ezcash: v) : null,
-                ),
-                const Divider(color: Colors.white10),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('All Sri Lankan Banks', style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                    widget.session.allowsBank
-                        ? 'BOC, ComBank, Sampath, HNB, People\'s, NDB, FriMi & 12 more'
-                        : 'Not included in your current plan (eZ Cash Only)',
-                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                ],
+                if (widget.session.allowsEzCash && widget.session.allowsBank)
+                  const Divider(color: Colors.white10),
+                if (widget.session.allowsBank) ...[
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('All Sri Lankan Banks', style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text(
+                      'BOC, ComBank, Sampath, HNB, People\'s, NDB, FriMi & 12 more',
+                      style: TextStyle(fontSize: 11, color: Colors.white54),
+                    ),
+                    value: widget.session.enabledBank,
+                    activeColor: const Color(0xFF38BDF8),
+                    onChanged: (v) => _updateToggle(bank: v),
                   ),
-                  value: widget.session.allowsBank && widget.session.enabledBank,
-                  activeColor: const Color(0xFF38BDF8),
-                  onChanged: widget.session.allowsBank ? (v) => _updateToggle(bank: v) : null,
-                ),
+                ],
+                if (widget.session.isSharedEzCashWithBank) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF38BDF8).withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.35)),
+                    ),
+                    child: const Text(
+                      'eZ Cash is already connected via Shadow Store\'s shared gateway. This phone only syncs your Bank Transfers.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF7DD3FC), height: 1.35),
+                    ),
+                  ),
+                ],
+                if (!widget.session.allowsEzCash && !widget.session.allowsBank) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF10B981).withOpacity(0.35)),
+                    ),
+                    child: const Text(
+                      'Your eZ Cash plan uses Shadow Store\'s shared gateway directly — no phone syncing is required! Manage & verify payments in your Web Partner Portal.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF6EE7B7), height: 1.4),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

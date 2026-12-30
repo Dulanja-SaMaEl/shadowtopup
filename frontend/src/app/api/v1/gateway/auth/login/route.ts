@@ -3,11 +3,10 @@ import { createClient } from '@supabase/supabase-js';
 import {
   ensureShadowMasterMerchant,
   EzCashApiMerchant,
+  getDeviceAllowedChannels,
   getMerchantsByAssignedUser,
   isMerchantExpired,
   listEzCashMerchants,
-  merchantAllowsBank,
-  merchantAllowsEzCash,
 } from '@/lib/ezcashPartnerStore';
 import {
   createGatewayDevice,
@@ -156,9 +155,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Pair device & generate HMAC-SHA256 secret
-    const enabledEzcash = merchantAllowsEzCash(targetMerchant.plan_channels);
-    const enabledBank = merchantAllowsBank(targetMerchant.plan_channels);
+    // 3. Pair device & generate HMAC-SHA256 secret (strictly gated by plan + eZ Cash source mode!)
+    const { allowDeviceEzCash, allowDeviceBank } = getDeviceAllowedChannels(targetMerchant);
 
     const { device, rawToken, deviceSecret } = await createGatewayDevice({
       merchantId: targetMerchant.id,
@@ -167,8 +165,8 @@ export async function POST(request: NextRequest) {
       deviceModel,
       androidVersion,
       appVersion,
-      enabledEzcash,
-      enabledBank,
+      enabledEzcash: allowDeviceEzCash,
+      enabledBank: allowDeviceBank,
     });
 
     const appConfig = await getShadowPayAppConfig();
@@ -188,8 +186,10 @@ export async function POST(request: NextRequest) {
           device_name: device.device_name,
           device_token: rawToken,
           device_secret: deviceSecret,
-          enabled_ezcash: device.enabled_ezcash,
-          enabled_bank: device.enabled_bank,
+          enabled_ezcash: allowDeviceEzCash,
+          enabled_bank: allowDeviceBank,
+          allowed_ezcash: allowDeviceEzCash,
+          allowed_bank: allowDeviceBank,
         },
         merchant: {
           id: targetMerchant.id,

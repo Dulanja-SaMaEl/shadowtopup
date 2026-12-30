@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/authGuard';
 import { verifyEZCashTransaction } from '@/lib/ezcashService';
+import { SHADOW_MASTER_MERCHANT_ID } from '@/lib/ezcashPartnerStore';
+import { verifyAndClaimBankReceipt } from '@/lib/shadowPayStore';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { findLikeOrderByTxId } from '@/lib/ffLikesStore';
 import { findGloryOrderByTxId } from '@/lib/ffGloryStore';
@@ -338,11 +340,76 @@ export async function POST(request: NextRequest) {
     }
 
     // =========================================================================
-    // 3. BANK TRANSFER (Receipt Upload + Atomic Reservation Lock)
+    // 3. BANK TRANSFER (ShadowPay LK Auto-Verify OR Legacy Receipt Slip)
     // =========================================================================
+    const bankReferenceCode = String(body.bankReferenceCode || '').trim().toUpperCase();
+    const bankExpectedAmount =
+      body.bankExpectedAmount !== undefined && body.bankExpectedAmount !== null && body.bankExpectedAmount !== ''
+        ? Number(body.bankExpectedAmount)
+        : null;
+
+    if (bankReferenceCode) {
+      const bankVerify = await verifyAndClaimBankReceipt({
+        merchantId: SHADOW_MASTER_MERCHANT_ID,
+        referenceCode: bankReferenceCode,
+        exactAmount: bankExpectedAmount,
+        minAmount: priceLkr,
+        claimedByRef: `ff_account:${listing.listing_code}:${authUser.email}`,
+        dryRun: false,
+      });
+
+      if (!bankVerify.success || !bankVerify.transaction) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              bankVerify.message ||
+              `Bank transfer not detected yet for Reference ${bankReferenceCode}. Wait 20–40 seconds after transferring and retry.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const paidAmount = Number(bankVerify.transaction.amount || priceLkr);
+      const locked = await reserveAccountListingAtomic(listing.id);
+      if (!locked) {
+        return NextResponse.json(
+          { success: false, message: 'This account was just reserved by another buyer.' },
+          { status: 409 }
+        );
+      }
+
+      const order = await createAccountOrder({
+        listing_id: listing.id,
+        listing_code: listing.listing_code,
+        listing_title: listing.title,
+        user_id: authUser.id,
+        customer_name: customerName,
+        customer_email: authUser.email,
+        customer_whatsapp: customerWhatsapp,
+        amount_lkr: priceLkr,
+        subtotal_lkr: priceLkr,
+        gateway_fee_lkr: 0,
+        buying_cost_lkr: Number(listing.buying_cost_lkr || 0),
+        payment_method: 'bank_transfer',
+        payment_tx_id: bankReferenceCode,
+        receipt_url: null,
+        status: 'reserved',
+        disclaimer_accepted: true,
+        admin_note: `ShadowPay Bank Auto-Verified (${bankVerify.transaction.bank_name} | Ref: ${bankReferenceCode} | Paid LKR ${paidAmount.toFixed(2)}) — Ready for WhatsApp handover (${customerWhatsapp})`,
+        delivered_at: null,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `⚡ Bank Transfer Verified (${bankReferenceCode}) & Account ${listing.listing_code} reserved! Admin will message you on WhatsApp (${customerWhatsapp}) for handover.`,
+        order,
+      });
+    }
+
     if (!receiptUrl) {
       return NextResponse.json(
-        { success: false, message: 'Please upload your bank transfer receipt slip before submitting.' },
+        { success: false, message: 'Bank Reference Code is required for automated verification.' },
         { status: 400 }
       );
     }
