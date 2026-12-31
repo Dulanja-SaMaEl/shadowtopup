@@ -22,7 +22,7 @@ object SyncEngine {
     private val executor = Executors.newSingleThreadExecutor()
 
     private val BALANCE_REGEX = Regex(
-        """\b(?:avail(?:able)?|curr(?:ent)?|new|closing|account|a/c|ez\s*cash)?\s*(?:bal(?:ance)?)\s*(?:is|:|=|-)?\s*(?:lkr|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?""",
+        """\b(?:avail(?:able)?|curr(?:ent)?|new|closing|account|a/c|ez\s*cash)?\s*(?:bal(?:ance)?)\s*(?:avail(?:able)?|curr(?:ent)?|new)?\s*(?:is|:|=|-)?\s*(?:lkr|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?""",
         RegexOption.IGNORE_CASE
     )
 

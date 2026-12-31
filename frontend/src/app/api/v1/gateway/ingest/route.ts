@@ -7,7 +7,9 @@ import {
 } from '@/lib/ezcashPartnerStore';
 import { parseGatewayAlert } from '@/lib/bankSmsParser';
 import {
+  appendGatewayDebugLogs,
   findDeviceByRawToken,
+  GatewayDebugLogEntry,
   getShadowPayAppConfig,
   ingestBankReceipt,
   updateGatewayDevice,
@@ -87,6 +89,7 @@ export async function POST(request: NextRequest) {
     const allowBank = allowDeviceBank && device.enabled_bank;
 
     const results: any[] = [];
+    const debugEntries: GatewayDebugLogEntry[] = [];
     let syncedCount = 0;
 
     for (const item of items) {
@@ -111,19 +114,38 @@ export async function POST(request: NextRequest) {
       });
 
       if (!parsed.valid || !parsed.amount) {
+        const reason = parsed.ignoredReason || 'Not a recognized payment alert.';
         results.push({
           status: 'ignored',
-          reason: parsed.ignoredReason || 'Not a recognized payment alert.',
+          reason,
+        });
+        debugEntries.push({
+          at: new Date().toISOString(),
+          device_name: device.device_name,
+          sender: sender || '(empty)',
+          status: 'ignored',
+          reason,
+          message_preview: parsed.sanitizedMessage.slice(0, 140),
         });
         continue;
       }
 
       if (parsed.kind === 'ezcash') {
         if (!allowEz) {
+          const reason = 'eZ Cash channel is disabled on this plan or device.';
           results.push({
             status: 'ignored',
             kind: 'ezcash',
-            reason: 'eZ Cash channel is disabled on this plan or device.',
+            reason,
+          });
+          debugEntries.push({
+            at: new Date().toISOString(),
+            device_name: device.device_name,
+            sender: sender || 'eZCash',
+            status: 'ignored',
+            kind: 'ezcash',
+            reason,
+            message_preview: parsed.sanitizedMessage.slice(0, 140),
           });
           continue;
         }
@@ -141,8 +163,9 @@ export async function POST(request: NextRequest) {
           receivedAtIso,
         });
         if (res.created) syncedCount += 1;
+        const st = res.duplicate ? 'duplicate' : 'synced';
         results.push({
-          status: res.duplicate ? 'duplicate' : 'synced',
+          status: st,
           kind: 'ezcash',
           bank_code: 'EZCASH',
           bank_name: 'Dialog eZ Cash',
@@ -150,15 +173,37 @@ export async function POST(request: NextRequest) {
           amount: res.receipt.amount,
           receipt_id: res.receipt.id,
         });
+        debugEntries.push({
+          at: new Date().toISOString(),
+          device_name: device.device_name,
+          sender: sender || 'eZCash',
+          status: st,
+          kind: 'ezcash',
+          amount: res.receipt.amount,
+          reference: res.receipt.trx_id,
+          message_preview: parsed.sanitizedMessage.slice(0, 140),
+        });
         continue;
       }
 
       if (parsed.kind === 'bank') {
         if (!allowBank) {
+          const reason = `Bank channel disabled (plan=${merchant.plan_channels}, device.enabled_bank=${device.enabled_bank}).`;
           results.push({
             status: 'ignored',
             kind: 'bank',
-            reason: 'Bank Transfer channel is disabled on this plan or device.',
+            reason,
+          });
+          debugEntries.push({
+            at: new Date().toISOString(),
+            device_name: device.device_name,
+            sender: sender || parsed.bankName || 'Bank',
+            status: 'ignored',
+            kind: 'bank',
+            amount: parsed.amount,
+            reference: parsed.referenceCode,
+            reason,
+            message_preview: parsed.sanitizedMessage.slice(0, 140),
           });
           continue;
         }
@@ -179,8 +224,9 @@ export async function POST(request: NextRequest) {
           receivedAtIso,
         });
         if (res.created) syncedCount += 1;
+        const st = res.duplicate ? 'duplicate' : 'synced';
         results.push({
-          status: res.duplicate ? 'duplicate' : 'synced',
+          status: st,
           kind: 'bank',
           bank_code: res.receipt.bank_code,
           bank_name: res.receipt.bank_name,
@@ -190,7 +236,22 @@ export async function POST(request: NextRequest) {
           auto_matched: Boolean(res.autoMatchedIntent),
           receipt_id: res.receipt.id,
         });
+        debugEntries.push({
+          at: new Date().toISOString(),
+          device_name: device.device_name,
+          sender: sender || res.receipt.bank_name,
+          status: st,
+          kind: 'bank',
+          amount: res.receipt.amount,
+          reference: res.receipt.reference_code || res.receipt.bank_tx_ref,
+          reason: res.autoMatchedIntent ? `Auto-matched intent ${res.autoMatchedIntent.reference_code}` : undefined,
+          message_preview: parsed.sanitizedMessage.slice(0, 140),
+        });
       }
+    }
+
+    if (debugEntries.length > 0) {
+      await appendGatewayDebugLogs(debugEntries);
     }
 
     const nowIso = new Date().toISOString();

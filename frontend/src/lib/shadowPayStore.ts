@@ -176,9 +176,54 @@ export function isDeviceOnline(device: Pick<GatewayDeviceRecord, 'last_heartbeat
   return Number.isFinite(ageMs) && ageMs <= 12 * 60 * 1000; // Online if pinged in last 12 min
 }
 
+export interface GatewayDebugLogEntry {
+  at: string;
+  device_name: string;
+  sender: string;
+  status: string;
+  kind?: string;
+  amount?: number;
+  reference?: string | null;
+  reason?: string;
+  message_preview: string;
+}
+
+export async function getGatewayDebugLogs(): Promise<GatewayDebugLogEntry[]> {
+  const supabase = getAdminSupabase();
+  return readSettingList<GatewayDebugLogEntry>(supabase, 'shadowpay_debug_logs', []);
+}
+
+export async function appendGatewayDebugLogs(entries: GatewayDebugLogEntry[]): Promise<void> {
+  if (!entries.length) return;
+  const supabase = getAdminSupabase();
+  if (!supabase) return;
+  try {
+    const existing = await readSettingList<GatewayDebugLogEntry>(supabase, 'shadowpay_debug_logs', []);
+    const merged = [...entries, ...existing].slice(0, 40);
+    await supabase.from('pricing_settings').upsert(
+      {
+        setting_key: 'shadowpay_debug_logs',
+        setting_value: merged,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'setting_key' }
+    );
+  } catch {}
+}
+
 // =============================================================================
 // APP CONFIG & REMOTE SRI LANKAN BANK PARSER RULES
 // =============================================================================
+function mergeDefaultSenderIds(savedRules: BankParserRule[]): BankParserRule[] {
+  const defaultByCode = new Map(DEFAULT_SRI_LANKA_BANK_RULES.map((r) => [r.code, r]));
+  return savedRules.map((rule) => {
+    const def = defaultByCode.get(rule.code);
+    if (!def) return rule;
+    const mergedSenders = Array.from(new Set([...rule.senderIds, ...def.senderIds]));
+    return { ...rule, senderIds: mergedSenders };
+  });
+}
+
 export async function getShadowPayAppConfig(): Promise<ShadowPayAppConfig> {
   const supabase = getAdminSupabase();
   if (supabase) {
@@ -194,7 +239,10 @@ export async function getShadowPayAppConfig(): Promise<ShadowPayAppConfig> {
           apkDownloadUrl: typeof v.apkDownloadUrl === 'string' ? v.apkDownloadUrl.trim() : '',
           latestAppVersion: typeof v.latestAppVersion === 'string' && v.latestAppVersion.trim() ? v.latestAppVersion.trim() : '1.0.0',
           releaseNotes: typeof v.releaseNotes === 'string' ? v.releaseNotes.trim() : DEFAULT_SHADOWPAY_APP_CONFIG.releaseNotes,
-          bankRules: Array.isArray(v.bankRules) && v.bankRules.length > 0 ? v.bankRules : DEFAULT_SRI_LANKA_BANK_RULES,
+          bankRules:
+            Array.isArray(v.bankRules) && v.bankRules.length > 0
+              ? mergeDefaultSenderIds(v.bankRules)
+              : DEFAULT_SRI_LANKA_BANK_RULES,
           updatedAt: data.updated_at || new Date().toISOString(),
         };
         return memAppConfig;

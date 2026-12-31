@@ -174,6 +174,7 @@ export default function AdminShadowPayHubPage() {
   const [ezcashReceipts, setEzcashReceipts] = useState<EzCashReceiptItem[]>([]);
   const [bankReceipts, setBankReceipts] = useState<BankReceiptItem[]>([]);
   const [bankIntents, setBankIntents] = useState<BankIntentItem[]>([]);
+  const [debugLogs, setDebugLogs] = useState<any[]>([]);
   const [stats, setStats] = useState({
     totalDevices: 0,
     onlineDevices: 0,
@@ -245,6 +246,7 @@ export default function AdminShadowPayHubPage() {
         setEzcashReceipts(Array.isArray(data.ezcashReceipts) ? data.ezcashReceipts : []);
         setBankReceipts(Array.isArray(data.bankReceipts) ? data.bankReceipts : []);
         setBankIntents(Array.isArray(data.bankIntents) ? data.bankIntents : []);
+        setDebugLogs(Array.isArray(data.debugLogs) ? data.debugLogs : []);
         if (data.stats) setStats(data.stats);
         if (data.appConfig) {
           const cfg: AppConfig = data.appConfig;
@@ -1229,6 +1231,54 @@ export default function AdminShadowPayHubPage() {
                 + Add Bank
               </button>
             </form>
+          </div>
+
+          {/* Live Gateway Ingest Debug Log (Exact Reason for Every Synced / Ignored Alert) */}
+          <div className="lg:col-span-12 p-5 rounded-2xl bg-[#141229] border border-purple-950/60 space-y-3">
+            <div>
+              <h2 className="text-sm font-black text-white uppercase tracking-wider">
+                Live Gateway SMS Diagnostic Log (Last {debugLogs.length})
+              </h2>
+              <p className="text-[11px] font-mono text-slate-400">
+                Shows the exact server decision and reason for every alert uploaded by your paired phone(s).
+              </p>
+            </div>
+            {debugLogs.length === 0 ? (
+              <div className="p-6 rounded-xl bg-[#0b0a14] text-center text-xs font-mono text-slate-500">
+                No incoming gateway events logged yet.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[320px] overflow-y-auto pr-1">
+                {debugLogs.map((log, i) => (
+                  <div
+                    key={`${log.at}-${i}`}
+                    className="p-3 rounded-xl bg-[#0b0a14] border border-white/[0.06] text-[11px] font-mono space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                            log.status === 'synced'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : log.status === 'duplicate'
+                              ? 'bg-cyan-500/20 text-cyan-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                        <span className="font-bold text-white">{log.sender}</span>
+                        {log.amount ? <span className="text-emerald-300 font-bold">LKR {Number(log.amount).toFixed(2)}</span> : null}
+                        {log.reference ? <span className="text-cyan-300">{log.reference}</span> : null}
+                      </div>
+                      <span className="text-slate-500">{formatTime(log.at)} · {log.device_name}</span>
+                    </div>
+                    <div className="text-slate-300">{log.message_preview}</div>
+                    {log.reason && <div className="text-amber-300">Reason: {log.reason}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

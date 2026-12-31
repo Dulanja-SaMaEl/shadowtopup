@@ -20,6 +20,7 @@ import {
 import {
   createBankPaymentIntent,
   deleteGatewayDevice,
+  getGatewayDebugLogs,
   getShadowPayAppConfig,
   ingestBankReceipt,
   isDeviceOnline,
@@ -43,13 +44,14 @@ export async function GET() {
     }
 
     const masterMerchant = await ensureShadowMasterMerchant();
-    const [{ merchants }, devices, bankReceipts, bankIntents, ezcashReceipts, appConfig] = await Promise.all([
+    const [{ merchants }, devices, bankReceipts, bankIntents, ezcashReceipts, appConfig, debugLogs] = await Promise.all([
       listEzCashMerchants(),
       listGatewayDevices(),
       listBankReceipts(undefined, 250),
       listBankIntents(undefined, 150),
       listEzCashReceipts(undefined, 150),
       getShadowPayAppConfig(),
+      getGatewayDebugLogs(),
     ]);
 
     const merchantMap = new Map(merchants.map((m) => [m.id, m]));
@@ -96,6 +98,7 @@ export async function GET() {
           merchant_name: merchantMap.get(r.merchant_id)?.name || 'Unknown',
         })),
         appConfig,
+        debugLogs,
         stats: {
           totalDevices: enrichedDevices.length,
           onlineDevices: onlineCount,

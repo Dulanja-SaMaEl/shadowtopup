@@ -29,15 +29,15 @@ export interface ParsedGatewayAlert {
  */
 export const DEFAULT_SRI_LANKA_BANK_RULES: BankParserRule[] = [
   { code: 'EZCASH', name: 'Dialog eZ Cash', senderIds: ['ezcash', 'dialog', 'ez cash', 'ez-cash', '888', '777'], enabled: true },
-  { code: 'BOC', name: 'Bank of Ceylon (BOC)', senderIds: ['boc', 'bocalert', 'bocsmart', 'bankofceylon', 'boc_alert'], enabled: true },
+  { code: 'BOC', name: 'Bank of Ceylon (BOC)', senderIds: ['boc', 'bocalert', 'bocsmart', 'bankofceylon', 'boc_alert', 'boc_sms'], enabled: true },
   { code: 'COMBANK', name: 'Commercial Bank', senderIds: ['combank', 'commbank', 'commercial', 'com_bank', 'cbcl'], enabled: true },
-  { code: 'SAMPATH', name: 'Sampath Bank', senderIds: ['sampath', 'sampathbank', 'vishwa', 'sampath_bnk'], enabled: true },
+  { code: 'SAMPATH', name: 'Sampath Bank', senderIds: ['sampath', 'sampathtxn', 'sampathbank', 'vishwa', 'sampath_bnk'], enabled: true },
   { code: 'HNB', name: 'Hatton National Bank (HNB)', senderIds: ['hnb', 'hnbalert', 'hnbsolo', 'hatton'], enabled: true },
   { code: 'PEOPLES', name: "People's Bank", senderIds: ['peoples', 'peoplesbank', 'pbank', 'pb_alert', 'peopleswave'], enabled: true },
   { code: 'NDB', name: 'NDB Bank', senderIds: ['ndb', 'ndbbank', 'ndbneos', 'ndb_alert'], enabled: true },
   { code: 'SEYLAN', name: 'Seylan Bank', senderIds: ['seylan', 'seylanbank', 'seylan_bnk'], enabled: true },
   { code: 'NTB', name: 'Nations Trust / FriMi', senderIds: ['ntb', 'nationstrust', 'frimi', 'ntb_alert'], enabled: true },
-  { code: 'DFCC', name: 'DFCC Bank', senderIds: ['dfcc', 'dfccbank', 'dfcc_alert'], enabled: true },
+  { code: 'DFCC', name: 'DFCC Bank', senderIds: ['dfcc', 'dfccbank', 'dfcc_alert', 'df-alert', 'dfalert'], enabled: true },
   { code: 'PABC', name: 'Pan Asia Bank', senderIds: ['pabc', 'panasia', 'panasiabank'], enabled: true },
   { code: 'UNION', name: 'Union Bank', senderIds: ['unionbank', 'ubc', 'ubgo'], enabled: true },
   { code: 'NSB', name: 'National Savings Bank (NSB)', senderIds: ['nsb', 'nsbbank', 'nsbpay'], enabled: true },
@@ -52,6 +52,8 @@ export const DEFAULT_SRI_LANKA_BANK_RULES: BankParserRule[] = [
 const DEBIT_OR_NON_CREDIT_KEYWORDS = [
   'debited',
   'debit of',
+  'transfer debit',
+  'outward',
   'withdrawn',
   'withdrawal',
   'paid to',
@@ -65,7 +67,6 @@ const DEBIT_OR_NON_CREDIT_KEYWORDS = [
   'verification code',
   'otp is',
   'otp:',
-  'do not share',
   'failed',
   'unsuccessful',
   'declined',
@@ -77,7 +78,12 @@ const DEBIT_OR_NON_CREDIT_KEYWORDS = [
 
 const CREDIT_KEYWORDS = [
   'credited',
+  'transfer credit',
   'credit of',
+  'credit rs',
+  'credit lkr',
+  'cr rs',
+  'cr lkr',
   'received',
   'deposited',
   'deposit of',
@@ -86,6 +92,7 @@ const CREDIT_KEYWORDS = [
   ' cr ',
   'transfer from',
   'cefts credit',
+  'slips credit',
   'fund transfer received',
   'money received',
 ];
@@ -110,7 +117,7 @@ export function isNumericPersonalPhoneSender(sender: string): boolean {
 export function stripBalanceFromMessage(rawText: string): string {
   return String(rawText || '')
     .replace(
-      /(?:avail(?:able)?\s*bal(?:ance)?|avl\.?\s*bal\.?|new\s+(?:ez\s*cash\s+)?bal(?:ance)?|curr(?:ent)?\s*bal(?:ance)?|bal(?:ance)?)\s*(?:is|:|=)?\s*(?:lkr|rs\.?|රු\.?)?\s*[0-9,]+(?:\.\d{1,2})?/gi,
+      /(?:avail(?:able)?\s*bal(?:ance)?|avl\.?\s*bal\.?|new\s+(?:ez\s*cash\s+)?bal(?:ance)?|curr(?:ent)?\s*bal(?:ance)?|bal(?:ance)?\s*(?:avail(?:able)?|curr(?:ent)?|new)?)\s*(?:is|:|=|-)?\s*(?:lkr|rs\.?|රු\.?)?\s*[0-9,]+(?:\.\d{1,2})?/gi,
       '[Balance Hidden]'
     )
     .replace(/\s+/g, ' ')
@@ -148,7 +155,7 @@ export function matchBankRuleBySender(
  */
 function extractBankCreditAmount(sanitizedNoBalance: string): number | null {
   const patterns: RegExp[] = [
-    /(?:credited|received|deposited|credit\s+of|deposit\s+of|inward(?:\s+cefts)?)\s*(?:with|of|for|:)?\s*(?:lkr|rs\.?|රු\.?)\s*([0-9][0-9,]*(?:\.\d{1,2})?)/i,
+    /(?:transfer\s+credit|credited|received|deposited|credit\s+of|deposit\s+of|inward(?:\s+cefts)?)\s*(?:with|of|for|:)?\s*(?:lkr|rs\.?|රු\.?)\s*([0-9][0-9,]*(?:\.\d{1,2})?)/i,
     /(?:lkr|rs\.?|රු\.?)\s*([0-9][0-9,]*(?:\.\d{1,2})?)\s*(?:has\s+been\s+)?(?:credited|received|deposited)/i,
     /(?:amount|amt)\s*[:=-]?\s*(?:lkr|rs\.?|රු\.?)\s*([0-9][0-9,]*(?:\.\d{1,2})?)/i,
     /(?:lkr|rs\.?)\s*([0-9][0-9,]*(?:\.\d{1,2})?)/i,
