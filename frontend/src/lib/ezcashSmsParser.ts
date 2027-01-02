@@ -256,11 +256,19 @@ export function parseDialogEzCashSms(
     return { valid: false, ignoredReason: 'Could not extract a valid RN / Transaction ID from SMS.' };
   }
 
-  // 6. Extract payer phone number (optional)
+  // 6. Extract payer phone number OR retailer/shop name (e.g. "by Global Village Communication Rs.4050.00")
   let senderPhone: string | null = null;
-  const senderMatch = message.match(/\b(?:from|by)\s+(\+?94\d{9}|0\d{9}|7\d{8})\b/i);
-  if (senderMatch && senderMatch[1]) {
-    senderPhone = senderMatch[1].trim();
+  const senderPhoneMatch = message.match(/\b(?:from|by)\s+(\+?94\d{9}|0\d{9}|7\d{8})\b/i);
+  if (senderPhoneMatch && senderPhoneMatch[1]) {
+    senderPhone = senderPhoneMatch[1].trim();
+  } else {
+    const shopMatch = message.match(
+      /\b(?:from|by)\s+([A-Za-z][A-Za-z0-9 &.,'-]{2,48}?)(?=\s+(?:rs\.?|lkr|dialog\s+pay|current\s+bal|\[bal|\d{2}\/\d{2}\/\d{4}|[0-9,]+\.\d{2})|$)/i
+    );
+    if (shopMatch && shopMatch[1]) {
+      const cleanedShop = shopMatch[1].trim().replace(/[.,:-]+$/, '').trim();
+      if (cleanedShop.length >= 3) senderPhone = cleanedShop.slice(0, 60);
+    }
   }
 
   return {

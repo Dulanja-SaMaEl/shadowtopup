@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
+import java.util.concurrent.atomic.AtomicInteger
 
 class SmsBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -22,6 +23,11 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             receivedMs = sms.timestampMillis
             grouped.getOrPut(sender) { StringBuilder() }.append(body)
         }
+        if (grouped.isEmpty()) return
+
+        // Keep BroadcastReceiver process alive until SQLite save + HTTPS upload finishes (Doze-proof!)
+        val pendingResult = goAsync()
+        val remaining = AtomicInteger(grouped.size)
 
         for ((sender, sb) in grouped) {
             SyncEngine.enqueueAndSyncAsync(
@@ -29,7 +35,15 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 sender = sender,
                 rawMessage = sb.toString(),
                 sourceChannel = "sms",
-                receivedAtMs = receivedMs
+                receivedAtMs = receivedMs,
+                onDone = {
+                    if (remaining.decrementAndGet() == 0) {
+                        try {
+                            pendingResult.finish()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             )
         }
     }

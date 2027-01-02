@@ -190,7 +190,7 @@ class GatewayBridge {
             'device_name': deviceMeta['device_name'] ?? 'Android Phone',
             'device_model': deviceMeta['device_model'] ?? 'Android',
             'android_version': deviceMeta['android_version'] ?? '',
-            'app_version': '1.0.1',
+            'app_version': '1.0.2',
           }),
         )
         .timeout(const Duration(seconds: 20));

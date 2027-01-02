@@ -116,6 +116,8 @@ interface AppConfig {
   apkDownloadUrl: string;
   latestAppVersion: string;
   releaseNotes: string;
+  useUcBotFallback?: boolean;
+  lowBatteryAlertPercent?: number;
   bankRules: BankParserRule[];
   updatedAt: string;
 }
@@ -188,8 +190,10 @@ export default function AdminShadowPayHubPage() {
 
   // App Config & Rules State
   const [apkDownloadUrl, setApkDownloadUrl] = useState('');
-  const [latestAppVersion, setLatestAppVersion] = useState('1.0.0');
+  const [latestAppVersion, setLatestAppVersion] = useState('1.0.2');
   const [releaseNotes, setReleaseNotes] = useState('');
+  const [useUcBotFallback, setUseUcBotFallback] = useState(false);
+  const [lowBatteryAlertPercent, setLowBatteryAlertPercent] = useState(20);
   const [bankRules, setBankRules] = useState<BankParserRule[]>([]);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -251,8 +255,10 @@ export default function AdminShadowPayHubPage() {
         if (data.appConfig) {
           const cfg: AppConfig = data.appConfig;
           setApkDownloadUrl(cfg.apkDownloadUrl || '');
-          setLatestAppVersion(cfg.latestAppVersion || '1.0.0');
+          setLatestAppVersion(cfg.latestAppVersion || '1.0.2');
           setReleaseNotes(cfg.releaseNotes || '');
+          setUseUcBotFallback(Boolean(cfg.useUcBotFallback));
+          setLowBatteryAlertPercent(Number(cfg.lowBatteryAlertPercent || 20));
           setBankRules(Array.isArray(cfg.bankRules) ? cfg.bankRules : []);
         }
       }
@@ -311,6 +317,8 @@ export default function AdminShadowPayHubPage() {
           apkDownloadUrl,
           latestAppVersion,
           releaseNotes,
+          useUcBotFallback,
+          lowBatteryAlertPercent,
           bankRules: rulesOverride ?? bankRules,
           resetDefaultRules: Boolean(resetDefaultRules),
         }),
@@ -1324,6 +1332,43 @@ export default function AdminShadowPayHubPage() {
               onChange={(e) => setReleaseNotes(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#0b0a14] border border-slate-800 text-xs font-mono text-white"
             />
+          </div>
+
+          {/* Reliability & Watchdog Controls */}
+          <div className="p-4 rounded-xl bg-[#0b0a14] border border-emerald-500/30 space-y-3">
+            <div className="text-[11px] font-mono font-bold uppercase text-emerald-300">
+              Gateway Reliability &amp; Watchdog Settings
+            </div>
+            <label className="flex items-start justify-between gap-4 cursor-pointer">
+              <div>
+                <div className="text-xs font-bold text-white">Legacy UCBot Fallback (Recommended: OFF)</div>
+                <p className="text-[11px] font-mono text-slate-400">
+                  Keep OFF now that ShadowPay LK is syncing directly to your permanent Supabase DB — prevents &ldquo;Service Temporarily Unavailable&rdquo; errors on partner bots and makes verification ~5x faster.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={useUcBotFallback}
+                onChange={(e) => setUseUcBotFallback(e.target.checked)}
+                className="mt-1 rounded border-slate-700 bg-slate-900 text-emerald-500"
+              />
+            </label>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
+              <div>
+                <div className="text-xs font-bold text-white">Low-Battery Email Alert Threshold (%)</div>
+                <p className="text-[11px] font-mono text-slate-400">
+                  Sends an email warning when Master Phone drops to or below this % while unplugged.
+                </p>
+              </div>
+              <input
+                type="number"
+                min={5}
+                max={50}
+                value={lowBatteryAlertPercent}
+                onChange={(e) => setLowBatteryAlertPercent(Number(e.target.value) || 20)}
+                className="w-20 px-3 py-1.5 rounded-lg bg-[#141229] border border-slate-700 text-xs font-mono text-white text-center"
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">

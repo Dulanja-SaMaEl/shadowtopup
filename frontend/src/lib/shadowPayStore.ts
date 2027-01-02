@@ -70,14 +70,18 @@ export interface ShadowPayAppConfig {
   apkDownloadUrl: string;
   latestAppVersion: string;
   releaseNotes: string;
+  useUcBotFallback: boolean;
+  lowBatteryAlertPercent: number;
   bankRules: BankParserRule[];
   updatedAt: string;
 }
 
 export const DEFAULT_SHADOWPAY_APP_CONFIG: ShadowPayAppConfig = {
   apkDownloadUrl: '',
-  latestAppVersion: '1.0.0',
-  releaseNotes: 'ShadowPay LK v1.0.0 — 24/7 Foreground eZ Cash & All Sri Lankan Bank SMS/Notification Gateway.',
+  latestAppVersion: '1.0.2',
+  releaseNotes: 'ShadowPay LK v1.0.2 — Doze-proof AlarmManager + WakeLock + 6-hour missed SMS recovery + instant network reconnect sync.',
+  useUcBotFallback: false,
+  lowBatteryAlertPercent: 20,
   bankRules: DEFAULT_SRI_LANKA_BANK_RULES,
   updatedAt: new Date().toISOString(),
 };
@@ -237,8 +241,13 @@ export async function getShadowPayAppConfig(): Promise<ShadowPayAppConfig> {
         const v = data.setting_value as any;
         memAppConfig = {
           apkDownloadUrl: typeof v.apkDownloadUrl === 'string' ? v.apkDownloadUrl.trim() : '',
-          latestAppVersion: typeof v.latestAppVersion === 'string' && v.latestAppVersion.trim() ? v.latestAppVersion.trim() : '1.0.0',
+          latestAppVersion: typeof v.latestAppVersion === 'string' && v.latestAppVersion.trim() ? v.latestAppVersion.trim() : '1.0.2',
           releaseNotes: typeof v.releaseNotes === 'string' ? v.releaseNotes.trim() : DEFAULT_SHADOWPAY_APP_CONFIG.releaseNotes,
+          useUcBotFallback: v.useUcBotFallback === true, // Default OFF so ShadowPay permanent DB never throws UCBot errors!
+          lowBatteryAlertPercent:
+            typeof v.lowBatteryAlertPercent === 'number' && Number.isFinite(v.lowBatteryAlertPercent)
+              ? Math.max(5, Math.min(50, Math.round(v.lowBatteryAlertPercent)))
+              : 20,
           bankRules:
             Array.isArray(v.bankRules) && v.bankRules.length > 0
               ? mergeDefaultSenderIds(v.bankRules)
@@ -270,6 +279,8 @@ export async function updateShadowPayAppConfig(updates: Partial<ShadowPayAppConf
           apkDownloadUrl: next.apkDownloadUrl,
           latestAppVersion: next.latestAppVersion,
           releaseNotes: next.releaseNotes,
+          useUcBotFallback: next.useUcBotFallback,
+          lowBatteryAlertPercent: next.lowBatteryAlertPercent,
           bankRules: next.bankRules,
         },
         updated_at: nowIso,

@@ -8,11 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 
 class ShadowPayForegroundService : Service() {
 
@@ -23,6 +24,7 @@ class ShadowPayForegroundService : Service() {
         var isRunning: Boolean = false
 
         fun start(context: Context) {
+            KeepAliveReceiver.scheduleNext(context)
             val intent = Intent(context, ShadowPayForegroundService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -32,15 +34,17 @@ class ShadowPayForegroundService : Service() {
         }
 
         fun stop(context: Context) {
+            KeepAliveReceiver.cancel(context)
             context.stopService(Intent(context, ShadowPayForegroundService::class.java))
         }
     }
 
-    private var scheduler: ScheduledExecutorService? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        registerNetworkReconnectListener()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -52,37 +56,52 @@ class ShadowPayForegroundService : Service() {
             startForeground(NOTIF_ID, notification)
         }
 
-        if (scheduler == null || scheduler!!.isShutdown) {
-            scheduler = Executors.newSingleThreadScheduledExecutor()
-            // Every 5 minutes: flush offline queue + send battery/online heartbeat
-            scheduler!!.scheduleWithFixedDelay({
-                try {
-                    SyncEngine.flushQueueInternal(applicationContext)
-                    SyncEngine.sendHeartbeatInternal(applicationContext)
-                } catch (_: Exception) {
-                }
-            }, 5, 300, TimeUnit.SECONDS)
-
-            // Every 10 minutes: safety-net SMS inbox re-scan so zero SMS are ever missed
-            scheduler!!.scheduleWithFixedDelay({
-                try {
-                    SyncEngine.scanRecentSmsInboxAsync(applicationContext)
-                } catch (_: Exception) {
-                }
-            }, 60, 600, TimeUnit.SECONDS)
-        }
+        // Schedule Doze-bypass 3-minute AlarmManager keepalive + immediate pulse
+        KeepAliveReceiver.scheduleNext(applicationContext)
+        SyncEngine.runKeepAlivePulseAsync(applicationContext)
 
         return START_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
-        scheduler?.shutdownNow()
-        scheduler = null
+        unregisterNetworkReconnectListener()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /**
+     * Instantly flushes offline queue & scans last 6h of missed SMS the exact millisecond
+     * 4G mobile data or Wi-Fi reconnects!
+     */
+    private fun registerNetworkReconnectListener() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (SyncEngine.isConfigured(applicationContext)) {
+                        SyncEngine.runKeepAlivePulseAsync(applicationContext)
+                    }
+                }
+            }
+            cm.registerNetworkCallback(req, cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetworkReconnectListener() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            networkCallback?.let { cm.unregisterNetworkCallback(it) }
+            networkCallback = null
+        } catch (_: Exception) {
+        }
+    }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -116,8 +135,8 @@ class ShadowPayForegroundService : Service() {
         }
 
         return builder
-            .setContentTitle("ShadowPay LK Active")
-            .setContentText("Monitoring eZ Cash & Sri Lankan Bank credits 24/7")
+            .setContentTitle("ShadowPay LK Active (v1.0.2)")
+            .setContentText("Doze-proof 24/7 eZ Cash & Sri Lankan Bank sync running")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .setContentIntent(pendingIntent)

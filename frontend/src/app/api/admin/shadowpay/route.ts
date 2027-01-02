@@ -189,6 +189,10 @@ export async function POST(request: NextRequest) {
         updates.latestAppVersion = body.latestAppVersion.trim().slice(0, 30);
       }
       if (typeof body.releaseNotes === 'string') updates.releaseNotes = body.releaseNotes.trim().slice(0, 500);
+      if (typeof body.useUcBotFallback === 'boolean') updates.useUcBotFallback = body.useUcBotFallback;
+      if (typeof body.lowBatteryAlertPercent === 'number' && Number.isFinite(body.lowBatteryAlertPercent)) {
+        updates.lowBatteryAlertPercent = Math.max(5, Math.min(50, Math.round(body.lowBatteryAlertPercent)));
+      }
       if (Array.isArray(body.bankRules)) {
         updates.bankRules = body.bankRules
           .filter((r: any) => r && r.code && r.name && Array.isArray(r.senderIds))

@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
@@ -20,6 +21,26 @@ import javax.crypto.spec.SecretKeySpec
 object SyncEngine {
     const val PREFS_NAME = "shadowpay_native_prefs"
     private val executor = Executors.newSingleThreadExecutor()
+
+    private inline fun <T> withWakeLock(context: Context, tag: String, block: () -> T): T {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wl = try {
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ShadowPayLK:$tag")?.apply {
+                setReferenceCounted(false)
+                acquire(25_000L) // Hard safety cap of 25s
+            }
+        } catch (_: Exception) {
+            null
+        }
+        return try {
+            block()
+        } finally {
+            try {
+                if (wl?.isHeld == true) wl.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private val BALANCE_REGEX = Regex(
         """\b(?:avail(?:able)?|curr(?:ent)?|new|closing|account|a/c|ez\s*cash)?\s*(?:bal(?:ance)?)\s*(?:avail(?:able)?|curr(?:ent)?|new)?\s*(?:is|:|=|-)?\s*(?:lkr|rs\.?)?\s*[\d,]+(?:\.\d{1,2})?""",
@@ -78,20 +99,26 @@ object SyncEngine {
         sender: String,
         rawMessage: String,
         sourceChannel: String,
-        receivedAtMs: Long = System.currentTimeMillis()
+        receivedAtMs: Long = System.currentTimeMillis(),
+        onDone: (() -> Unit)? = null
     ) {
         val appCtx = context.applicationContext
         val trimmedSender = sender.trim()
         val trimmedMsg = rawMessage.trim()
-        if (trimmedMsg.length < 10) return
+        if (trimmedMsg.length < 10) {
+            onDone?.invoke()
+            return
+        }
 
         // Hard on-device anti-spoofing check for SMS
         if (sourceChannel == "sms" && isPersonalPhoneSender(trimmedSender)) {
+            onDone?.invoke()
             return
         }
 
         // Strict on-device channel gating (e.g. bank-only or shared-eZCash+bank clients never capture/upload eZ Cash!)
         if (!isChannelEnabledForAlert(appCtx, trimmedSender, trimmedMsg)) {
+            onDone?.invoke()
             return
         }
 
@@ -101,11 +128,15 @@ object SyncEngine {
         val dedupeKey = sha256Hex("$sourceChannel|$trimmedSender|$safeMsg|$minuteBucket").take(32)
 
         executor.execute {
-            try {
-                val db = SyncDatabaseHelper(appCtx)
-                db.enqueueAlert(dedupeKey, trimmedSender, safeMsg, sourceChannel, receivedAtMs)
-                flushQueueInternal(appCtx)
-            } catch (_: Exception) {
+            withWakeLock(appCtx, "SmsSync") {
+                try {
+                    val db = SyncDatabaseHelper(appCtx)
+                    db.enqueueAlert(dedupeKey, trimmedSender, safeMsg, sourceChannel, receivedAtMs)
+                    flushQueueInternal(appCtx)
+                } catch (_: Exception) {
+                } finally {
+                    onDone?.invoke()
+                }
             }
         }
     }
@@ -113,7 +144,9 @@ object SyncEngine {
     fun flushQueueAsync(context: Context, callback: ((String) -> Unit)? = null) {
         val appCtx = context.applicationContext
         executor.execute {
-            val result = flushQueueInternal(appCtx)
+            val result = withWakeLock(appCtx, "FlushQueue") {
+                flushQueueInternal(appCtx)
+            }
             callback?.invoke(result)
         }
     }
@@ -241,7 +274,7 @@ object SyncEngine {
             put("battery_percent", pct)
             put("is_charging", charging)
             put("network_type", getNetworkType(context))
-            put("app_version", "1.0.1")
+            put("app_version", "1.0.2")
             put("sync_toggles", syncToggles)
             if (syncToggles) {
                 put("enabled_ezcash", prefs.getBoolean("enabledEzcash", true))
@@ -343,40 +376,88 @@ object SyncEngine {
     }
 
     /**
-     * Safety net: re-scans the last 30 minutes of the SMS inbox so even if the phone rebooted
-     * or lost signal, ZERO eZ Cash or Bank SMS are ever missed!
+     * Doze-proof safety net: re-scans the last 6 HOURS of the SMS inbox (deduplicated by SHA-256)
+     * so even if the phone ran out of battery or lost 4G/Wi-Fi for hours, ZERO eZ Cash or Bank SMS are ever missed!
      */
     fun scanRecentSmsInboxAsync(context: Context, callback: ((String) -> Unit)? = null) {
         val appCtx = context.applicationContext
         executor.execute {
-            var scanned = 0
-            try {
-                val sinceMs = System.currentTimeMillis() - (30 * 60 * 1000L)
-                val db = SyncDatabaseHelper(appCtx)
-                val cursor = appCtx.contentResolver.query(
-                    Uri.parse("content://sms/inbox"),
-                    arrayOf("address", "body", "date"),
-                    "date >= ?",
-                    arrayOf(sinceMs.toString()),
-                    "date DESC LIMIT 40"
-                )
-                cursor?.use {
-                    while (it.moveToNext()) {
-                        val sender = it.getString(0)?.trim() ?: continue
-                        val body = it.getString(1)?.trim() ?: continue
-                        val dateMs = it.getLong(2)
-                        if (isPersonalPhoneSender(sender) || body.length < 10) continue
-                        if (!isChannelEnabledForAlert(appCtx, sender, body)) continue
-                        val safeBody = stripBalance(body)
-                        val dedupeKey = sha256Hex("sms|$sender|$safeBody|${dateMs / 60000L}").take(32)
-                        val rowId = db.enqueueAlert(dedupeKey, sender, safeBody, "sms", dateMs)
-                        if (rowId != -1L) scanned++
+            val msg = withWakeLock(appCtx, "ScanInbox") {
+                var scanned = 0
+                try {
+                    val sinceMs = System.currentTimeMillis() - (6 * 60 * 60 * 1000L)
+                    val db = SyncDatabaseHelper(appCtx)
+                    val cursor = appCtx.contentResolver.query(
+                        Uri.parse("content://sms/inbox"),
+                        arrayOf("address", "body", "date"),
+                        "date >= ?",
+                        arrayOf(sinceMs.toString()),
+                        "date DESC LIMIT 80"
+                    )
+                    cursor?.use {
+                        while (it.moveToNext()) {
+                            val sender = it.getString(0)?.trim() ?: continue
+                            val body = it.getString(1)?.trim() ?: continue
+                            val dateMs = it.getLong(2)
+                            if (isPersonalPhoneSender(sender) || body.length < 10) continue
+                            if (!isChannelEnabledForAlert(appCtx, sender, body)) continue
+                            val safeBody = stripBalance(body)
+                            val dedupeKey = sha256Hex("sms|$sender|$safeBody|${dateMs / 60000L}").take(32)
+                            val rowId = db.enqueueAlert(dedupeKey, sender, safeBody, "sms", dateMs)
+                            if (rowId != -1L) scanned++
+                        }
                     }
+                    val syncMsg = flushQueueInternal(appCtx)
+                    "Scanned 6h inbox ($scanned new). $syncMsg"
+                } catch (e: Exception) {
+                    "SMS inbox scan skipped: ${e.message}"
                 }
-                val syncMsg = flushQueueInternal(appCtx)
-                callback?.invoke("Scanned inbox ($scanned new). $syncMsg")
-            } catch (e: Exception) {
-                callback?.invoke("SMS inbox scan skipped: ${e.message}")
+            }
+            callback?.invoke(msg)
+        }
+    }
+
+    /**
+     * Full Doze-proof pulse executed by AlarmManager (KeepAliveReceiver) and Network Reconnect callback.
+     */
+    fun runKeepAlivePulseAsync(context: Context, onDone: (() -> Unit)? = null) {
+        val appCtx = context.applicationContext
+        executor.execute {
+            withWakeLock(appCtx, "KeepAlivePulse") {
+                try {
+                    // 1. Scan last 6 hours of SMS inbox for anything missed while offline/sleeping
+                    val sinceMs = System.currentTimeMillis() - (6 * 60 * 60 * 1000L)
+                    val db = SyncDatabaseHelper(appCtx)
+                    try {
+                        val cursor = appCtx.contentResolver.query(
+                            Uri.parse("content://sms/inbox"),
+                            arrayOf("address", "body", "date"),
+                            "date >= ?",
+                            arrayOf(sinceMs.toString()),
+                            "date DESC LIMIT 80"
+                        )
+                        cursor?.use {
+                            while (it.moveToNext()) {
+                                val sender = it.getString(0)?.trim() ?: continue
+                                val body = it.getString(1)?.trim() ?: continue
+                                val dateMs = it.getLong(2)
+                                if (isPersonalPhoneSender(sender) || body.length < 10) continue
+                                if (!isChannelEnabledForAlert(appCtx, sender, body)) continue
+                                val safeBody = stripBalance(body)
+                                val dedupeKey = sha256Hex("sms|$sender|$safeBody|${dateMs / 60000L}").take(32)
+                                db.enqueueAlert(dedupeKey, sender, safeBody, "sms", dateMs)
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                    // 2. Flush pending queue
+                    flushQueueInternal(appCtx)
+                    // 3. Send battery/online heartbeat & sync plan rules from server
+                    sendHeartbeatInternal(appCtx, false)
+                } catch (_: Exception) {
+                } finally {
+                    onDone?.invoke()
+                }
             }
         }
     }

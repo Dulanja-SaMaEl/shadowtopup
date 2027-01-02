@@ -3,6 +3,7 @@ import {
   getDeviceAllowedChannels,
   getMerchantById,
   isMerchantExpired,
+  isShadowMasterMerchant,
 } from '@/lib/ezcashPartnerStore';
 import {
   findDeviceByRawToken,
@@ -12,6 +13,36 @@ import {
 } from '@/lib/shadowPayStore';
 
 export const dynamic = 'force-dynamic';
+
+let lastLowBatteryEmailMs = 0;
+
+async function notifyLowBatteryIfNeeded(deviceName: string, pct: number, threshold: number) {
+  try {
+    if (pct > threshold) return;
+    if (Date.now() - lastLowBatteryEmailMs < 2 * 60 * 60 * 1000) return;
+    const resendKey = process.env.RESEND_API_KEY;
+    const adminEmail = process.env.ADMIN_NOTIFICATION_EMAIL;
+    if (!resendKey || !adminEmail) return;
+    lastLowBatteryEmailMs = Date.now();
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: process.env.RESEND_FROM_EMAIL || 'Shadow Store <onboarding@resend.dev>',
+        to: [adminEmail],
+        subject: `🔋 Low Battery Alert: ShadowPay Master Phone at ${pct}% (${deviceName})`,
+        html: `
+          <h2>ShadowPay LK Master Phone Low Battery</h2>
+          <p>Your sync phone <b>${deviceName}</b> is at <b>${pct}% battery</b> and is <b>not charging</b>.</p>
+          <p>Please plug it into a charger soon so 24/7 eZ Cash &amp; Bank Transfer syncing stays uninterrupted!</p>
+        `,
+      }),
+    }).catch(() => {});
+  } catch {}
+}
 
 /**
  * POST /api/v1/gateway/heartbeat
@@ -91,6 +122,19 @@ export async function POST(request: NextRequest) {
     const updated = await updateGatewayDevice(device.id, patch);
     const appConfig = await getShadowPayAppConfig();
     const expired = isMerchantExpired(merchant);
+
+    // Proactive Low-Battery Alert for Shadow Store Master Phone
+    if (
+      isShadowMasterMerchant(merchant.id) &&
+      typeof patch.battery_percent === 'number' &&
+      patch.is_charging === false
+    ) {
+      notifyLowBatteryIfNeeded(
+        device.device_name,
+        patch.battery_percent,
+        appConfig.lowBatteryAlertPercent || 20
+      ).catch(() => {});
+    }
 
     return NextResponse.json(
       {
