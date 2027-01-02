@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/authGuard';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { ensureShadowMasterMerchant, SHADOW_MASTER_MERCHANT_ID } from '@/lib/ezcashPartnerStore';
-import { createBankPaymentIntent, verifyAndClaimBankReceipt } from '@/lib/shadowPayStore';
+import {
+  createBankPaymentIntent,
+  findReusableBankIntent,
+  verifyAndClaimBankReceipt,
+} from '@/lib/shadowPayStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,6 +71,40 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const forceNew = Boolean(body.forceNew);
+
+    // Always restore an already-paid (unclaimed) intent even on forceNew, and restore any active
+    // unexpired pending intent for the same customer + base amount unless forceNew is explicitly requested!
+    const existing = await findReusableBankIntent({
+      merchantId: SHADOW_MASTER_MERCHANT_ID,
+      userEmail: authUser.email,
+      baseAmountLkr: amount,
+    });
+
+    if (existing && (existing.matchedReceipt || !forceNew)) {
+      return NextResponse.json(
+        {
+          success: true,
+          resumed: true,
+          intent: {
+            id: existing.intent.id,
+            reference_code: existing.intent.reference_code,
+            base_amount_lkr: existing.intent.base_amount_lkr,
+            expected_amount_lkr: existing.intent.expected_amount_lkr,
+            expires_at: existing.intent.expires_at,
+          },
+          matchedReceipt: existing.matchedReceipt
+            ? {
+                bank_name: existing.matchedReceipt.bank_name,
+                amount: existing.matchedReceipt.amount,
+                reference_code: existing.matchedReceipt.reference_code || existing.intent.reference_code,
+              }
+            : null,
+        },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     const intent = await createBankPaymentIntent({
       merchantId: SHADOW_MASTER_MERCHANT_ID,
       baseAmountLkr: amount,
@@ -79,6 +117,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: true,
+        resumed: false,
         intent: {
           id: intent.id,
           reference_code: intent.reference_code,
@@ -86,6 +125,7 @@ export async function POST(request: NextRequest) {
           expected_amount_lkr: intent.expected_amount_lkr,
           expires_at: intent.expires_at,
         },
+        matchedReceipt: null,
       },
       { headers: { 'Cache-Control': 'no-store' } }
     );

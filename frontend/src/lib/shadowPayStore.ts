@@ -496,11 +496,16 @@ export async function createBankPaymentIntent(input: {
   const nowIso = new Date(now).toISOString();
   const expiresIso = new Date(now + ttl * 60 * 1000).toISOString();
 
-  // Inspect active non-expired intents to guarantee unique expected_amount_lkr
-  const existing = await listBankIntents(input.merchantId, 100);
+  // Inspect active non-expired intents (and recently matched ones) to guarantee unique expected_amount_lkr
+  const existing = await listBankIntents(input.merchantId, 120);
+  const recentMatchedCutoff = now - 60 * 60 * 1000;
   const activeAmounts = new Set(
     existing
-      .filter((i) => i.status === 'pending' && new Date(i.expires_at).getTime() > now)
+      .filter(
+        (i) =>
+          (i.status === 'pending' && new Date(i.expires_at).getTime() > now) ||
+          (i.status === 'matched' && new Date(i.matched_at || i.updated_at).getTime() > recentMatchedCutoff)
+      )
       .map((i) => Number(i.expected_amount_lkr).toFixed(2))
   );
 
@@ -550,6 +555,68 @@ export async function createBankPaymentIntent(input: {
   memIntents = [record, ...fb];
   await writeSettingList(supabase, 'shadowpay_bank_intents_store', memIntents);
   return record;
+}
+
+/**
+ * Finds an existing reusable bank intent for the same user + base amount so page refreshes
+ * or switching back from a banking app NEVER generate a duplicate reference code or hide a paid transfer!
+ * Priority:
+ *  1) Already MATCHED intent (within 2 hours) whose matched receipt is still UNCLAIMED
+ *  2) Active PENDING intent with at least 2 minutes left before expiry
+ */
+export async function findReusableBankIntent(input: {
+  merchantId: string;
+  userEmail: string;
+  baseAmountLkr: number;
+}): Promise<{
+  intent: BankPaymentIntent;
+  matchedReceipt: BankPaymentReceipt | null;
+} | null> {
+  const cleanEmail = String(input.userEmail || '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+  const targetBase = Math.round(Number(input.baseAmountLkr) * 100) / 100;
+  if (!Number.isFinite(targetBase) || targetBase <= 0) return null;
+
+  const now = Date.now();
+  const matchedLookbackMs = 2 * 60 * 60 * 1000; // 2 hours
+  const minRemainingPendingMs = 2 * 60 * 1000;  // 2 minutes left
+
+  const [intents, receipts] = await Promise.all([
+    listBankIntents(input.merchantId, 150),
+    listBankReceipts(input.merchantId, 200),
+  ]);
+
+  const userSuffix = `:${cleanEmail}`;
+  const userSameAmountIntents = intents.filter((i) => {
+    const ext = String(i.external_ref || '').trim().toLowerCase();
+    const belongsToUser = ext === cleanEmail || ext.endsWith(userSuffix);
+    if (!belongsToUser) return false;
+    return Math.abs(Number(i.base_amount_lkr) - targetBase) < 0.01;
+  });
+
+  if (userSameAmountIntents.length === 0) return null;
+
+  // Priority 1: Already PAID & MATCHED with an UNCLAIMED receipt (last 2 hours)
+  for (const intent of userSameAmountIntents) {
+    if (intent.status !== 'matched' || !intent.matched_receipt_id) continue;
+    const matchedAtMs = new Date(intent.matched_at || intent.updated_at || intent.created_at).getTime();
+    if (now - matchedAtMs > matchedLookbackMs) continue;
+    const receipt = receipts.find((r) => r.id === intent.matched_receipt_id) || null;
+    if (receipt && receipt.status === 'unclaimed') {
+      return { intent, matchedReceipt: receipt };
+    }
+  }
+
+  // Priority 2: Unexpired PENDING intent for the same amount (at least 2 min left)
+  for (const intent of userSameAmountIntents) {
+    if (intent.status !== 'pending') continue;
+    const expMs = new Date(intent.expires_at).getTime();
+    if (expMs - now > minRemainingPendingMs) {
+      return { intent, matchedReceipt: null };
+    }
+  }
+
+  return null;
 }
 
 export async function updateBankIntent(

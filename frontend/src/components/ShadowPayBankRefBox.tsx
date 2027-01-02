@@ -39,46 +39,60 @@ export default function ShadowPayBankRefBox({
 
   const normalizedAmount = Math.round(Number(amount || 0) * 100) / 100;
 
-  const generateIntent = useCallback(async () => {
-    if (!Number.isFinite(normalizedAmount) || normalizedAmount < 10) {
-      onIntentChange(null);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    setDetectedInfo(null);
-    try {
-      const res = await fetch('/api/bank-pay/intent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create',
-          amount: normalizedAmount,
-          bankHint: bankHint || undefined,
-          context,
-        }),
-      });
-      const data = await res.json();
-      if (data.success && data.intent) {
-        onIntentChange(data.intent);
-      } else {
-        setError(data.message || 'Log in to generate your instant bank reference code.');
+  const generateIntent = useCallback(
+    async (forceNew = false) => {
+      if (!Number.isFinite(normalizedAmount) || normalizedAmount < 10) {
         onIntentChange(null);
+        return;
       }
-    } catch {
-      setError('Network error generating bank reference code.');
-    } finally {
-      setLoading(false);
-    }
-  }, [normalizedAmount, bankHint, context, onIntentChange]);
+      setLoading(true);
+      setError(null);
+      if (forceNew) setDetectedInfo(null);
+      try {
+        const res = await fetch('/api/bank-pay/intent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'create',
+            amount: normalizedAmount,
+            bankHint: bankHint || undefined,
+            context,
+            forceNew,
+          }),
+        });
+        const data = await res.json();
+        if (data.success && data.intent) {
+          onIntentChange(data.intent);
+          if (data.matchedReceipt) {
+            setDetectedInfo({
+              found: true,
+              bankName: data.matchedReceipt.bank_name,
+              amount: data.matchedReceipt.amount,
+              message: `Payment received via ${data.matchedReceipt.bank_name} (LKR ${Number(data.matchedReceipt.amount).toFixed(2)})! Tap Complete Order below for instant delivery.`,
+            });
+          } else if (forceNew) {
+            setDetectedInfo(null);
+          }
+        } else {
+          setError(data.message || 'Log in to generate your instant bank reference code.');
+          onIntentChange(null);
+        }
+      } catch {
+        setError('Network error generating bank reference code.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [normalizedAmount, bankHint, context, onIntentChange]
+  );
 
-  // Automatically generate or regenerate when base order amount changes
+  // Automatically generate or resume existing active/matched intent when base order amount changes
   useEffect(() => {
     if (!Number.isFinite(normalizedAmount) || normalizedAmount < 10) return;
     if (intent && Math.abs(Number(intent.base_amount_lkr) - normalizedAmount) < 0.01) {
       return;
     }
-    generateIntent();
+    generateIntent(false);
   }, [normalizedAmount, intent, generateIntent]);
 
   const handleCopy = (field: 'ref' | 'amt', value: string) => {
@@ -87,41 +101,72 @@ export default function ShadowPayBankRefBox({
     setTimeout(() => setCopiedField(null), 1800);
   };
 
-  const handleCheckReceived = async () => {
-    if (!intent) return;
-    setChecking(true);
-    setDetectedInfo(null);
-    try {
-      const res = await fetch('/api/bank-pay/intent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'check',
-          referenceCode: intent.reference_code,
-          exactAmount: intent.expected_amount_lkr,
-          minAmount: intent.base_amount_lkr,
-        }),
-      });
-      const data = await res.json();
-      if (data.success && data.transaction) {
-        setDetectedInfo({
-          found: true,
-          bankName: data.transaction.bank_name,
-          amount: data.transaction.amount,
-          message: `Payment received via ${data.transaction.bank_name} (LKR ${Number(data.transaction.amount).toFixed(2)})! Tap Complete Order below for instant delivery.`,
-        });
-      } else {
-        setDetectedInfo({
-          found: false,
-          message: data.message || 'Not received yet — wait 20–40 seconds after transferring and check again.',
-        });
+  const checkReceived = useCallback(
+    async (silent = false) => {
+      if (!intent) return;
+      if (!silent) {
+        setChecking(true);
+        setDetectedInfo(null);
       }
-    } catch {
-      setDetectedInfo({ found: false, message: 'Could not check status. Try again.' });
-    } finally {
-      setChecking(false);
-    }
-  };
+      try {
+        const res = await fetch('/api/bank-pay/intent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'check',
+            referenceCode: intent.reference_code,
+            exactAmount: intent.expected_amount_lkr,
+            minAmount: intent.base_amount_lkr,
+          }),
+        });
+        const data = await res.json();
+        if (data.success && data.transaction) {
+          setDetectedInfo({
+            found: true,
+            bankName: data.transaction.bank_name,
+            amount: data.transaction.amount,
+            message: `Payment received via ${data.transaction.bank_name} (LKR ${Number(data.transaction.amount).toFixed(2)})! Tap Complete Order below for instant delivery.`,
+          });
+        } else if (!silent) {
+          setDetectedInfo({
+            found: false,
+            message: data.message || 'Not received yet — wait 20–40 seconds after transferring and check again.',
+          });
+        }
+      } catch {
+        if (!silent) {
+          setDetectedInfo({ found: false, message: 'Could not check status. Try again.' });
+        }
+      } finally {
+        if (!silent) setChecking(false);
+      }
+    },
+    [intent]
+  );
+
+  // Auto-detect payment every 8 seconds AND immediately when returning from the banking app!
+  useEffect(() => {
+    if (!intent || detectedInfo?.found) return;
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        checkReceived(true);
+      }
+    }, 8000);
+    const onResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        checkReceived(true);
+      }
+    };
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onResume);
+    };
+  }, [intent, detectedInfo?.found, checkReceived]);
+
+  const handleCheckReceived = () => checkReceived(false);
 
   return (
     <div className="p-3.5 rounded-xl bg-gradient-to-br from-emerald-950/35 via-[#110e24] to-cyan-950/25 border border-emerald-500/40 space-y-3">
@@ -130,16 +175,18 @@ export default function ShadowPayBankRefBox({
           <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
           <span>ShadowPay Auto-Verify (No Slip Needed!)</span>
         </div>
-        <button
-          type="button"
-          disabled={loading}
-          onClick={generateIntent}
-          className="text-[10px] font-mono text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1 disabled:opacity-50"
-          title="Generate a fresh reference code"
-        >
-          <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-          New Ref
-        </button>
+        {!detectedInfo?.found && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => generateIntent(true)}
+            className="text-[10px] font-mono text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1 disabled:opacity-50"
+            title="Generate a fresh reference code"
+          >
+            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+            New Ref
+          </button>
+        )}
       </div>
 
       {loading && !intent ? (
